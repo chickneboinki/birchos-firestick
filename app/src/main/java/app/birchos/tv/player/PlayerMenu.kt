@@ -165,7 +165,7 @@ class PlayerMenu(context: Context) : FrameLayout(context) {
         tv.setOnFocusChangeListener { v, has ->
             v.background = rowBg(has)
             v.animate().scaleX(if (has) 1.03f else 1f).scaleY(if (has) 1.03f else 1f).setDuration(120).start()
-            v.setTextColor(if (has) Color.WHITE else if (row.selected) Color.WHITE else 0xCCFFFFFF.toInt())
+            tv.setTextColor(if (has || row.selected) Color.WHITE else 0xCCFFFFFF.toInt())
         }
         tv.setOnClickListener { row.onClick() }
         tv.layoutParams = LinearLayout.LayoutParams(
