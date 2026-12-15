@@ -724,12 +724,19 @@ class PlaybackActivity : Activity() {
         val prefs = AppPreferences.load(this)
         embedList = runCatching { EndpointPolicy.embeds(id, type == ContentType.MOVIE) }.getOrDefault(emptyList())
         // Anime: MegaPlay public endpoint first, existing resolver only if it 404s / returns nothing
+        var megaError: String? = null
         val megaplay = if (type == ContentType.ANIME) {
             runCatching { AnimeStreamApi.resolve(id, prefs.animeAudio) }.getOrElse {
                 Log.w(TAG, "AnimeStreamApi failed, falling back", it)
+                megaError = it.message
                 emptyList()
             }
         } else emptyList()
+        if (type == ContentType.ANIME && megaplay.isEmpty()) {
+            runOnUiThread {
+                Toast.makeText(this, "MegaPlay unavailable (${megaError ?: "no stream"}) - using backup sources", Toast.LENGTH_LONG).show()
+            }
+        }
         val streams = if (megaplay.isNotEmpty()) megaplay else runCatching { VodApi.resolve(id, type == ContentType.MOVIE) }.getOrElse {
             Log.e(TAG, "VodApi.resolve failed", it)
             emptyList()
@@ -739,6 +746,7 @@ class PlaybackActivity : Activity() {
             val prefer = prefs.animeAudio // "sub" or "dub"
             streams.sortedByDescending { s ->
                 when {
+                    Regex("hindi|tamil|telugu|\\bhin\\b|\\btam\\b|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(s.label) -> -3
                     s.label.contains(prefer, true) -> 2
                     prefer == "dub" && s.label.contains("eng", true) -> 1
                     prefer == "sub" && s.label.contains("jpn", true) -> 1
@@ -937,6 +945,9 @@ class PlaybackActivity : Activity() {
             exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !tp.subtitlesEnabled)
                 .setPreferredTextLanguage(tp.subtitleLanguage)
+                .apply {
+                    if (vodType == ContentType.ANIME) setPreferredAudioLanguage(if (tp.animeAudio == "dub") "en" else "ja")
+                }
                 .build()
             applyCaptionStyle()
             exo.setMediaItem(mediaItemFor(url, mimeType))
