@@ -32,8 +32,22 @@ class TabPresenter : Presenter() {
         val tabItem = item as TabItem
         val context = holder.view.context
         holder.label.text = context.getString(tabItem.tab.label)
-        holder.label.background = if (tabItem.selected) ContextCompat.getDrawable(context, R.drawable.tab_selected_bg) else null
-        holder.label.setTextColor(ContextCompat.getColor(context, if (tabItem.selected) R.color.text_primary else R.color.text_secondary))
+        if (tabItem.selected) {
+            val liveGold = tabItem.tab == Tab.LIVE || tabItem.tab == Tab.SPORTS
+            holder.label.background = ContextCompat.getDrawable(
+                context,
+                if (liveGold) R.drawable.tab_live_selected_bg else R.drawable.tab_selected_bg
+            )
+            holder.label.setTextColor(
+                ContextCompat.getColor(
+                    context,
+                    if (liveGold) R.color.btn_primary_text else R.color.text_primary
+                )
+            )
+        } else {
+            holder.label.background = null
+            holder.label.setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+        }
     }
 
     override fun onUnbindViewHolder(viewHolder: Presenter.ViewHolder) {}

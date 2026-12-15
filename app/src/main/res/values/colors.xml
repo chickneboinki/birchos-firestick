@@ -13,10 +13,24 @@
     <color name="focus_border">#F6F5F3</color>
     <color name="rating_gold">#E8C15A</color>
     <color name="tab_selected_bg">#2A2A32</color>
+    <color name="tab_live_selected">#E8C15A</color>
     <color name="card_bg">#1A1A22</color>
     <color name="live_badge">#E03A3A</color>
     <color name="btn_primary_bg">#F6F5F3</color>
     <color name="btn_primary_text">#121218</color>
     <color name="btn_secondary_bg">#2A2A32</color>
     <color name="rating_badge_bg">#BF121218</color>
+    <color name="channel_card_bg">#16161E</color>
+    <color name="channel_selected_border">#E8C15A</color>
+    <color name="preview_panel_bg">#14141C</color>
+    <color name="on_air_red">#E03A3A</color>
+    <color name="on_air_gold">#E8C15A</color>
+    <color name="badge_gold">#C9A227</color>
+    <color name="badge_red">#C62828</color>
+    <color name="badge_blue">#1E88E5</color>
+    <color name="badge_purple">#8E24AA</color>
+    <color name="badge_green">#2E7D32</color>
+    <color name="badge_brown">#6D4C41</color>
+    <color name="badge_teal">#00897B</color>
+    <color name="badge_orange">#EF6C00</color>
 </resources>
