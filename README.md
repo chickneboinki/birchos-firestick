@@ -39,3 +39,39 @@ The website catalog's live Home/Anime and movie/TV detail responses and four foc
 
 Local Android build with the SDK and Gradle installed:
 `gradle --no-daemon --max-workers=2 :app:testDebugUnitTest :app:assembleDebug`
+
+
+## 0.2.0 changes
+- Fixed Watch Now / episode OK (D-pad CENTER + ENTER) that previously produced a white screen with no action
+- Episode picker moved up into a horizontal row near Watch Now (no more buried vertical list at bottom)
+- Continue Watching row on Home (SharedPreferences progress, resume seek for HLS)
+- Search button top-right + MENU/SEARCH key
+- Catalog load-more when selection nears end of rows
+- Live TV guide-style single-column channel list; status overlay auto-hides; clears on tune
+
+
+## Auto-update (0.3.0)
+
+On launch the app calls `GET {origin}/api/public/app/version`.
+
+If `versionCode` is greater than the installed build, a dialog offers **Update** / **Later** / **Skip this version**.
+
+Update downloads the APK from `apkUrl` (must be HTTPS), then opens the system installer via FileProvider.
+
+Firestick requires **Install unknown apps** permission for BirchOS (prompted automatically on Android 8+).
+
+### Version endpoint contract
+
+```json
+{
+  "versionCode": 3,
+  "versionName": "0.3.0",
+  "apkUrl": "https://github.com/OWNER/REPO/releases/download/v0.3.0/BirchOS-TV.apk",
+  "changelog": "Optional notes shown in the dialog",
+  "force": false
+}
+```
+
+- `versionCode` — integer, must match `versionCode` in `app/build.gradle.kts`
+- `apkUrl` — direct HTTPS link to the APK (GitHub Release asset works)
+- `force` — if true, no Later / Skip buttons

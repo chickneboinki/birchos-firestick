@@ -21,7 +21,18 @@ class SeasonPresenter(private val onSelect: (Season) -> Unit) : Presenter() {
         val label = viewHolder.view.findViewById<TextView>(R.id.tab_label)
         label.text = "Season ${season.number}"
         label.background = androidx.core.content.ContextCompat.getDrawable(label.context, R.drawable.card_focus_selector)
+        label.isFocusable = true
+        label.isClickable = true
         label.setOnClickListener { onSelect(season) }
+        label.setOnKeyListener { _, keyCode, event ->
+            if (event.action == android.view.KeyEvent.ACTION_UP &&
+                (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                 keyCode == android.view.KeyEvent.KEYCODE_ENTER)
+            ) {
+                onSelect(season)
+                true
+            } else false
+        }
     }
 
     override fun onUnbindViewHolder(viewHolder: Presenter.ViewHolder) {}

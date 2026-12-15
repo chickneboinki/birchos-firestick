@@ -42,7 +42,19 @@ class HeroPresenter(private val onWatchNow: (CatalogItem) -> Unit) : Presenter()
         holder.overview.text = catalogItem.overview
         ImageLoader.load(holder.backdrop, catalogItem.backdrop ?: catalogItem.poster)
         holder.view.setOnClickListener { onWatchNow(catalogItem) }
+        holder.watchNow.isFocusable = true
+        holder.watchNow.isClickable = true
         holder.watchNow.setOnClickListener { onWatchNow(catalogItem) }
+        holder.watchNow.setOnKeyListener { _, keyCode, event ->
+            if (event.action == android.view.KeyEvent.ACTION_UP &&
+                (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                 keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                 keyCode == android.view.KeyEvent.KEYCODE_BUTTON_A)
+            ) {
+                onWatchNow(catalogItem)
+                true
+            } else false
+        }
     }
 
     override fun onUnbindViewHolder(viewHolder: Presenter.ViewHolder) {

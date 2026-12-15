@@ -1,8 +1,11 @@
 package app.birchos.tv.ui
 
+import android.app.AlertDialog
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
+import android.widget.EditText
+import android.widget.TextView
 import androidx.fragment.app.FragmentActivity
 import androidx.leanback.widget.ArrayObjectAdapter
 import androidx.leanback.widget.HorizontalGridView
@@ -10,13 +13,8 @@ import androidx.leanback.widget.ItemBridgeAdapter
 import androidx.leanback.widget.OnChildViewHolderSelectedListener
 import app.birchos.tv.R
 import app.birchos.tv.data.Session
+import app.birchos.tv.data.UpdateChecker
 
-/**
- * Up from any content row moves focus to the tab bar; Left/Right on the bar switches the
- * selected tab (HorizontalGridView's own focus search); Down from the bar (or Enter) drops
- * focus into the current tab's content. Content fragments are swapped, not stacked, so Back
- * from any tab exits rather than popping a tab history.
- */
 class BirchActivity : FragmentActivity() {
     private lateinit var tabBar: HorizontalGridView
     private val tabsAdapter = ArrayObjectAdapter(TabPresenter())
@@ -37,7 +35,12 @@ class BirchActivity : FragmentActivity() {
         val bridge = ItemBridgeAdapter(tabsAdapter)
         tabBar.adapter = bridge
         tabBar.setOnChildViewHolderSelectedListener(object : OnChildViewHolderSelectedListener() {
-            override fun onChildViewHolderSelected(parent: androidx.recyclerview.widget.RecyclerView, child: androidx.recyclerview.widget.RecyclerView.ViewHolder?, position: Int, subposition: Int) {
+            override fun onChildViewHolderSelected(
+                parent: androidx.recyclerview.widget.RecyclerView,
+                child: androidx.recyclerview.widget.RecyclerView.ViewHolder?,
+                position: Int,
+                subposition: Int
+            ) {
                 if (position in Tab.values().indices) selectTab(Tab.values()[position], refreshAdapter = true)
             }
         })
@@ -47,8 +50,55 @@ class BirchActivity : FragmentActivity() {
                 true
             } else false
         }
+
+        findViewById<TextView>(R.id.search_btn).setOnClickListener { openSearch() }
+        findViewById<TextView>(R.id.search_btn).setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_UP &&
+                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
+            ) {
+                openSearch()
+                true
+            } else false
+        }
+
         selectTab(Tab.HOME, refreshAdapter = true)
         tabBar.requestFocus()
+        // Silent version check against Lovable /api/public/app/version
+        UpdateChecker.checkOnLaunch(this)
+    }
+
+    private fun openSearch() {
+        val input = EditText(this).apply {
+            hint = "Search movies, shows, anime…"
+            setSingleLine()
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0x88FFFFFF.toInt())
+            setBackgroundColor(0xFF1A1F2A.toInt())
+            setPadding(28, 24, 28, 24)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Search")
+            .setView(input)
+            .setPositiveButton("Go") { _, _ ->
+                val q = input.text?.toString()?.trim().orEmpty()
+                // Prefer current catalog tab; fall back to Home
+                val frag = fragments[currentTab] as? CatalogFragment
+                    ?: fragments[Tab.HOME] as? CatalogFragment
+                if (frag != null) {
+                    if (currentTab !in listOf(Tab.HOME, Tab.MOVIES, Tab.TV, Tab.ANIME)) {
+                        selectTab(Tab.HOME, refreshAdapter = true)
+                        (fragments[Tab.HOME] as? CatalogFragment)?.applySearch(q)
+                    } else {
+                        frag.applySearch(q)
+                    }
+                }
+            }
+            .setNegativeButton("Clear") { _, _ ->
+                (fragments[currentTab] as? CatalogFragment)?.applySearch("")
+            }
+            .setNeutralButton("Cancel", null)
+            .show()
+        input.requestFocus()
     }
 
     private fun selectTab(tab: Tab, refreshAdapter: Boolean) {
@@ -56,22 +106,27 @@ class BirchActivity : FragmentActivity() {
             for (index in 0 until tabsAdapter.size()) {
                 val item = tabsAdapter.get(index) as TabItem
                 val shouldSelect = item.tab == tab
-                if (item.selected != shouldSelect) { item.selected = shouldSelect; tabsAdapter.notifyArrayItemRangeChanged(index, 1) }
+                if (item.selected != shouldSelect) {
+                    item.selected = shouldSelect
+                    tabsAdapter.notifyArrayItemRangeChanged(index, 1)
+                }
             }
         }
         if (tab == currentTab && supportFragmentManager.findFragmentByTag(tab.name) != null) return
         currentTab = tab
         val fragment = fragments.getOrPut(tab) {
             when (tab) {
-                Tab.HOME -> CatalogFragment("home")
-                Tab.MOVIES -> CatalogFragment("movies")
-                Tab.TV -> CatalogFragment("tv")
-                Tab.ANIME -> CatalogFragment("anime")
+                Tab.HOME -> CatalogFragment.newInstance("home")
+                Tab.MOVIES -> CatalogFragment.newInstance("movies")
+                Tab.TV -> CatalogFragment.newInstance("tv")
+                Tab.ANIME -> CatalogFragment.newInstance("anime")
                 Tab.LIVE -> LiveTvFragment(sports = false)
                 Tab.SPORTS -> LiveTvFragment(sports = true)
             }
         }
-        supportFragmentManager.beginTransaction().replace(R.id.content_container, fragment, tab.name).commitNowAllowingStateLoss()
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.content_container, fragment, tab.name)
+            .commitNowAllowingStateLoss()
     }
 
     private fun focusContent() {
@@ -80,7 +135,6 @@ class BirchActivity : FragmentActivity() {
         if (!target.requestFocus()) container.requestFocus()
     }
 
-    /** Lets content fragments send D-pad Up straight back to the tab bar even when they're deep in a grid. */
     fun focusTabBar() {
         tabBar.requestFocus()
     }
@@ -90,9 +144,18 @@ class BirchActivity : FragmentActivity() {
             val focused = currentFocus
             if (focused != null && focused.id != R.id.tab_bar && !isDescendantOfTabBar(focused)) {
                 val container = findViewById<View>(R.id.content_container)
-                val movedWithinContent = focused.focusSearch(View.FOCUS_UP)?.let { isDescendantOf(it, container) } == true
-                if (!movedWithinContent) { focusTabBar(); return true }
+                val movedWithinContent =
+                    focused.focusSearch(View.FOCUS_UP)?.let { isDescendantOf(it, container) } == true
+                if (!movedWithinContent) {
+                    focusTabBar()
+                    return true
+                }
             }
+        }
+        // Menu / search key opens search
+        if (keyCode == KeyEvent.KEYCODE_SEARCH || keyCode == KeyEvent.KEYCODE_MENU) {
+            openSearch()
+            return true
         }
         return super.onKeyDown(keyCode, event)
     }
@@ -100,7 +163,10 @@ class BirchActivity : FragmentActivity() {
     private fun isDescendantOfTabBar(view: View): Boolean = isDescendantOf(view, tabBar)
     private fun isDescendantOf(view: View, ancestor: View): Boolean {
         var current: View? = view
-        while (current != null) { if (current === ancestor) return true; current = current.parent as? View }
+        while (current != null) {
+            if (current === ancestor) return true
+            current = current.parent as? View
+        }
         return false
     }
 }

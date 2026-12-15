@@ -5,28 +5,61 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.leanback.app.RowsSupportFragment
-import androidx.leanback.widget.*
+import androidx.leanback.widget.ArrayObjectAdapter
+import androidx.leanback.widget.HeaderItem
+import androidx.leanback.widget.ListRow
+import androidx.leanback.widget.ListRowPresenter
+import androidx.leanback.widget.OnItemViewClickedListener
+import androidx.leanback.widget.OnItemViewSelectedListener
 import app.birchos.tv.data.CatalogItem
+import app.birchos.tv.data.ProgressEntry
 import app.birchos.tv.data.Session
+import app.birchos.tv.data.WatchProgress
 
-/** section is "home" | "movies" | "tv" | "anime" — one fragment class covers all four tabs. */
-class CatalogFragment(private val section: String) : RowsSupportFragment() {
+class CatalogFragment : RowsSupportFragment() {
     private val main = Handler(Looper.getMainLooper())
     private val rowsAdapter = ArrayObjectAdapter(ListRowPresenter())
     private var generation = 0
+    private var offset = 0
+    private var loadingMore = false
+    private var query: String = ""
+    private var hasMore = true
+
+    private val section: String
+        get() = arguments?.getString(ARG_SECTION) ?: "home"
+
+    companion object {
+        private const val ARG_SECTION = "section"
+        fun newInstance(section: String) = CatalogFragment().apply {
+            arguments = Bundle().apply { putString(ARG_SECTION, section) }
+        }
+    }
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         super.onActivityCreated(savedInstanceState)
         adapter = rowsAdapter
         onItemViewClickedListener = OnItemViewClickedListener { _, item, _, _ ->
-            if (item is CatalogItem) openDetail(item)
+            when (item) {
+                is CatalogItem -> openDetail(item)
+                is ProgressEntry -> openProgress(item)
+            }
         }
-        load()
+        onItemViewSelectedListener = OnItemViewSelectedListener { _, _, _, row ->
+            if (!hasMore || loadingMore) return@OnItemViewSelectedListener
+            val rowIndex = rowsAdapter.indexOf(row)
+            if (rowIndex >= rowsAdapter.size() - 2) loadMore()
+        }
+        load(reset = true)
     }
 
     override fun onResume() {
         super.onResume()
-        if (rowsAdapter.size() == 0) load()
+        if (section == "home") injectContinueWatching()
+    }
+
+    fun applySearch(q: String) {
+        query = q.trim()
+        load(reset = true)
     }
 
     private fun openDetail(item: CatalogItem) {
@@ -37,27 +70,85 @@ class CatalogFragment(private val section: String) : RowsSupportFragment() {
         })
     }
 
-    private fun load() {
+    private fun openProgress(entry: ProgressEntry) {
+        val context = requireContext()
+        context.startActivity(Intent(context, DetailActivity::class.java).apply {
+            putExtra(DetailActivity.EXTRA_ID, entry.id)
+            putExtra(DetailActivity.EXTRA_TYPE, entry.type.name)
+        })
+    }
+
+    private fun injectContinueWatching() {
+        if (!isAdded) return
+        val entries = WatchProgress.load(requireContext())
+        // Remove existing Continue Watching row if present
+        for (i in rowsAdapter.size() - 1 downTo 0) {
+            val row = rowsAdapter[i] as? ListRow ?: continue
+            if (row.headerItem?.name == "Continue Watching") rowsAdapter.removeItems(i, 1)
+        }
+        if (entries.isEmpty()) return
+        val adapter = ArrayObjectAdapter(CardPresenter())
+        entries.forEach { e ->
+            adapter.add(
+                CatalogItem(
+                    id = e.id,
+                    title = e.title + if (e.progress > 0.05f) " · ${(e.progress * 100).toInt()}%" else "",
+                    type = e.type,
+                    poster = e.poster,
+                    backdrop = null,
+                    rating = 0.0,
+                    overview = ""
+                )
+            )
+        }
+        val insertAt = if (rowsAdapter.size() > 0) 1.coerceAtMost(rowsAdapter.size()) else 0
+        rowsAdapter.add(insertAt, ListRow(HeaderItem("Continue Watching"), adapter))
+    }
+
+    private fun load(reset: Boolean) {
         if (!Session.isConnected) return
+        if (reset) {
+            offset = 0
+            hasMore = true
+            rowsAdapter.clear()
+        }
         val request = ++generation
+        val pageOffset = offset
+        loadingMore = true
+        val sec = section
         Session.worker.execute {
-            runCatching { Session.catalogApi.section(section, "", 0) }.onSuccess { page ->
+            runCatching { Session.catalogApi.section(sec, query, pageOffset) }.onSuccess { page ->
                 main.post {
                     if (request != generation || !isAdded) return@post
-                    rowsAdapter.clear()
-                    page.hero?.let { hero ->
-                        val heroAdapter = ArrayObjectAdapter(HeroPresenter(::openDetail))
-                        heroAdapter.add(hero)
-                        rowsAdapter.add(ListRow(heroAdapter))
+                    if (reset) {
+                        rowsAdapter.clear()
+                        page.hero?.let { hero ->
+                            val heroAdapter = ArrayObjectAdapter(HeroPresenter(::openDetail))
+                            heroAdapter.add(hero)
+                            rowsAdapter.add(ListRow(heroAdapter))
+                        }
+                        if (sec == "home") injectContinueWatching()
                     }
+                    var added = 0
                     page.rows.forEach { row ->
                         if (row.items.isEmpty()) return@forEach
                         val itemsAdapter = ArrayObjectAdapter(CardPresenter())
                         row.items.forEach { itemsAdapter.add(it) }
                         rowsAdapter.add(ListRow(HeaderItem(row.title), itemsAdapter))
+                        added += row.items.size
                     }
+                    offset += 20
+                    hasMore = added > 0
+                    loadingMore = false
                 }
+            }.onFailure {
+                main.post { loadingMore = false }
             }
         }
+    }
+
+    private fun loadMore() {
+        if (loadingMore || !hasMore) return
+        load(reset = false)
     }
 }

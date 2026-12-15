@@ -53,3 +53,9 @@ jobs:
           files: BirchOS-Firestick.apk
           fail_on_unmatched_files: true
           overwrite_files: true
+
+# After a release, publish a version record your Lovable backend can serve at
+# GET /api/public/app/version with fields:
+#   versionCode, versionName, apkUrl (HTTPS to this workflow's APK artifact or a Release asset),
+#   changelog (optional), force (optional bool)
+

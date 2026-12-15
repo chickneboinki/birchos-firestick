@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.widget.TextView
 import androidx.leanback.widget.ArrayObjectAdapter
@@ -29,13 +30,16 @@ class DetailActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_detail)
+        window.decorView.setBackgroundColor(0xFF0B0F14.toInt())
         val id = intent.getStringExtra(EXTRA_ID) ?: return finish()
-        val type = ContentType.valueOf(intent.getStringExtra(EXTRA_TYPE) ?: return finish())
+        val type = runCatching { ContentType.valueOf(intent.getStringExtra(EXTRA_TYPE) ?: "") }.getOrNull() ?: return finish()
         findViewById<TextView>(R.id.detail_title).text = resources.getString(R.string.loading)
         Session.worker.execute {
             runCatching { Session.catalogApi.detail(id, type) }
                 .onSuccess { info -> main.post { if (!isFinishing) bind(info) } }
-                .onFailure { error -> main.post { if (!isFinishing) findViewById<TextView>(R.id.detail_title).text = error.message ?: "Unavailable" } }
+                .onFailure { error -> main.post {
+                    if (!isFinishing) findViewById<TextView>(R.id.detail_title).text = error.message ?: "Unavailable"
+                } }
         }
     }
 
@@ -48,62 +52,99 @@ class DetailActivity : Activity() {
             visibility = if (info.rating > 0) View.VISIBLE else View.GONE
         }
         findViewById<TextView>(R.id.detail_meta).text = info.type.wire().replaceFirstChar { it.uppercase() }
-        findViewById<TextView>(R.id.detail_overview).text = info.overview
-        findViewById<TextView>(R.id.detail_watch_now).setOnClickListener { watchNow() }
+        findViewById<TextView>(R.id.detail_overview).text = info.overview.ifBlank { "No overview" }
+
+        val watch = findViewById<TextView>(R.id.detail_watch_now)
+        watch.isFocusable = true
+        watch.isFocusableInTouchMode = true
+        watch.isClickable = true
+        watch.setOnClickListener { watchNow() }
+        // Firestick D-pad CENTER / ENTER often bypass plain click listeners on TextView
+        watch.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_UP &&
+                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_BUTTON_A)
+            ) {
+                watchNow()
+                true
+            } else false
+        }
+        watch.requestFocus()
 
         if (info.seasons.isEmpty()) return
-        findViewById<TextView>(R.id.detail_season_label).visibility = View.VISIBLE
-        val seasonGrid = findViewById<HorizontalGridView>(R.id.detail_seasons).apply { visibility = View.VISIBLE }
-        val episodeGrid = findViewById<VerticalGridView>(R.id.detail_episodes).apply { visibility = View.VISIBLE; setNumColumns(1) }
 
-        val seasonAdapter = ArrayObjectAdapter(SeasonPresenter { season -> selectedSeason = info.seasons.indexOf(season); renderEpisodes(info, episodeGrid) })
+        findViewById<TextView>(R.id.detail_season_label).apply {
+            visibility = View.VISIBLE
+            text = "Seasons"
+        }
+        val seasonGrid = findViewById<HorizontalGridView>(R.id.detail_seasons).apply {
+            visibility = View.VISIBLE
+            setHasFixedSize(true)
+        }
+        val episodeGrid = findViewById<HorizontalGridView>(R.id.detail_episodes).apply {
+            visibility = View.VISIBLE
+            setHasFixedSize(true)
+        }
+
+        val seasonAdapter = ArrayObjectAdapter(SeasonPresenter { season ->
+            selectedSeason = info.seasons.indexOf(season).coerceAtLeast(0)
+            renderEpisodes(info, episodeGrid)
+        })
         info.seasons.forEach { seasonAdapter.add(it) }
         seasonGrid.adapter = ItemBridgeAdapter(seasonAdapter)
         renderEpisodes(info, episodeGrid)
     }
 
-    private fun renderEpisodes(info: DetailInfo, grid: VerticalGridView) {
-        val selected = info.seasons[selectedSeason]
+    private fun renderEpisodes(info: DetailInfo, grid: HorizontalGridView) {
+        val selected = info.seasons.getOrNull(selectedSeason) ?: return
         if (selected.episodes.isEmpty()) {
             val requestedSeason = selected.number
             Session.worker.execute {
                 runCatching { Session.catalogApi.detail(info.id, info.type, requestedSeason) }
                     .onSuccess { loaded -> main.post {
-                        if (!isFinishing && info.seasons[selectedSeason].number == requestedSeason) {
+                        if (!isFinishing && info.seasons.getOrNull(selectedSeason)?.number == requestedSeason) {
                             detail = loaded
-                            val adapter = ArrayObjectAdapter(EpisodePresenter { episode -> watchEpisode(episode) })
-                            loaded.seasons.find { it.number == requestedSeason }?.episodes?.forEach { adapter.add(it) }
-                            grid.adapter = ItemBridgeAdapter(adapter)
+                            bindEpisodeAdapter(grid, loaded.seasons.find { it.number == requestedSeason }?.episodes.orEmpty())
                         }
                     } }
-                    .onFailure { error -> main.post { if (!isFinishing) findViewById<TextView>(R.id.detail_overview).text = error.message ?: "Episodes unavailable" } }
+                    .onFailure { error -> main.post {
+                        if (!isFinishing) findViewById<TextView>(R.id.detail_overview).text =
+                            error.message ?: "Episodes unavailable"
+                    } }
             }
         }
-        val episodesAdapter = ArrayObjectAdapter(EpisodePresenter { episode -> watchEpisode(episode) })
-        info.seasons[selectedSeason].episodes.forEach { episodesAdapter.add(it) }
-        grid.adapter = ItemBridgeAdapter(episodesAdapter)
+        bindEpisodeAdapter(grid, selected.episodes)
+    }
+
+    private fun bindEpisodeAdapter(grid: HorizontalGridView, episodes: List<Episode>) {
+        val adapter = ArrayObjectAdapter(EpisodePresenter { episode -> watchEpisode(episode) })
+        episodes.forEach { adapter.add(it) }
+        grid.adapter = ItemBridgeAdapter(adapter)
+        if (episodes.isNotEmpty()) grid.post { grid.requestFocus() }
     }
 
     private fun watchNow() {
         val info = detail ?: return
         if (info.seasons.isEmpty()) {
-            launchPlayback(info.id, info.type, info.title)
-        } else {
-            val episode = info.seasons[selectedSeason].episodes.firstOrNull() ?: return
-            watchEpisode(episode)
+            launchPlayback(info.id, info.type, info.title, info.poster)
+            return
+        }
+        val episode = info.seasons.getOrNull(selectedSeason)?.episodes?.firstOrNull()
+        if (episode != null) watchEpisode(episode) else {
+            findViewById<TextView>(R.id.detail_overview).text = "No episodes loaded yet — pick a season"
         }
     }
 
     private fun watchEpisode(episode: Episode) {
         val info = detail ?: return
-        launchPlayback(episode.id, info.type, "${info.title} · ${episode.title}")
+        launchPlayback(episode.id, info.type, "${info.title} · ${episode.title}", info.poster)
     }
 
-    private fun launchPlayback(id: String, type: ContentType, title: String) {
+    private fun launchPlayback(id: String, type: ContentType, title: String, poster: String?) {
         startActivity(Intent(this, PlaybackActivity::class.java).apply {
             putExtra(PlaybackActivity.EXTRA_VOD_ID, id)
             putExtra(PlaybackActivity.EXTRA_VOD_TYPE, type.name)
             putExtra(PlaybackActivity.EXTRA_TITLE, title)
+            putExtra(PlaybackActivity.EXTRA_POSTER, poster)
         })
     }
 
