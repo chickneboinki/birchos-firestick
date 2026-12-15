@@ -84,6 +84,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         add(SettingItem.Choice("anime_server", "Anime server", "Preferred anime stream provider", AppPreferences.label(AppPreferences.ANIME_SERVERS, prefs.animeServer)))
 
         add(SettingItem.Header("Appearance"))
+        add(SettingItem.Choice("layout_mode", "Layout", "Rows (horizontal rails) or Grid (poster wall)", AppPreferences.label(AppPreferences.LAYOUTS, prefs.layoutMode)))
         add(SettingItem.Choice("accent", "Accent color", "Highlight color for focus and ratings", AppPreferences.label(AppPreferences.ACCENTS, prefs.accent)))
 
         add(SettingItem.Header("Reset"))
@@ -127,6 +128,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             "sub_pos" -> AppPreferences.SUBTITLE_POSITIONS
             "anime_audio" -> AppPreferences.ANIME_AUDIO
             "anime_server" -> AppPreferences.ANIME_SERVERS
+            "layout_mode" -> AppPreferences.LAYOUTS
             "accent" -> AppPreferences.ACCENTS
             else -> return
         }
@@ -145,6 +147,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
                     "sub_pos" -> prefs.copy(subtitle = prefs.subtitle.copy(position = code))
                     "anime_audio" -> prefs.copy(animeAudio = code)
                     "anime_server" -> prefs.copy(animeServer = code)
+                    "layout_mode" -> prefs.copy(layoutMode = code)
                     "accent" -> prefs.copy(accent = code)
                     else -> prefs
                 }

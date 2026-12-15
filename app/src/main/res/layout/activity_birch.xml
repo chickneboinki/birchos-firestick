@@ -28,6 +28,23 @@
             android:clipToPadding="false" />
 
         <TextView
+            android:id="@+id/layout_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="10dp"
+            android:text="Layout: Rows"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            android:background="@drawable/tab_selected_bg"
+            android:focusable="true"
+            android:clickable="true"
+            android:fontFamily="sans-serif-medium" />
+
+        <TextView
             android:id="@+id/search_btn"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

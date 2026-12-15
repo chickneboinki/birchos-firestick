@@ -2,7 +2,6 @@ package app.birchos.tv.player
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -29,17 +28,23 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import app.birchos.tv.EndpointPolicy
+import app.birchos.tv.data.AnimeStreamApi
 import app.birchos.tv.data.AppPreferences
 import app.birchos.tv.data.ContentType
 import app.birchos.tv.data.NativeVodStream
@@ -61,14 +66,14 @@ class PlaybackActivity : Activity() {
     private lateinit var controls: LinearLayout
     private lateinit var btnPlay: TextView
     private lateinit var btnServers: TextView
-    private lateinit var btnQuality: TextView
-    private lateinit var btnLang: TextView
     private lateinit var btnCaptions: TextView
     private lateinit var btnSkipIntro: TextView
     private lateinit var btnNextEp: TextView
     private lateinit var timePos: TextView
     private lateinit var timeDur: TextView
     private lateinit var seekBar: SeekBar
+    private lateinit var menu: PlayerMenu
+    private var captionStyleOpen = false
     private var vodWebView: WebView? = null
     private val main = Handler(Looper.getMainLooper())
     private var vodId: String? = null
@@ -144,8 +149,9 @@ class PlaybackActivity : Activity() {
 
     private fun focusBg(focused: Boolean): GradientDrawable =
         GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(if (focused) 0x33FFFFFF else Color.TRANSPARENT)
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(24).toFloat()
+            setColor(if (focused) 0x44FFFFFF else Color.TRANSPARENT)
             setStroke(if (focused) dp(2) else 0, Color.WHITE)
         }
 
@@ -153,20 +159,21 @@ class PlaybackActivity : Activity() {
         TextView(this).apply {
             text = label
             setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 15f
             gravity = Gravity.CENTER
             typeface = Typeface.DEFAULT_BOLD
             isFocusable = true
             isFocusableInTouchMode = true
             isClickable = true
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(18), dp(8), dp(18), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(44)
-            ).apply { marginStart = dp(4); marginEnd = dp(4) }
+                dp(48)
+            ).apply { marginEnd = dp(10) }
             background = focusBg(false)
             setOnFocusChangeListener { v, has ->
                 v.background = focusBg(has)
+                v.animate().scaleX(if (has) 1.1f else 1f).scaleY(if (has) 1.1f else 1f).setDuration(140).start()
                 if (has) showControls()
             }
         }
@@ -210,24 +217,19 @@ class PlaybackActivity : Activity() {
         }
         root.addView(status)
 
+        // Netflix-style OSD: title, left-aligned icon row, thin red progress bar with times
         titleLabel = TextView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP
-            ).apply {
-                topMargin = dp(36)
-                marginStart = dp(40)
-                marginEnd = dp(40)
-            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
             setTextColor(Color.WHITE)
-            textSize = 20f
+            textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            maxLines = 2
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setShadowLayer(8f, 0f, 2f, Color.BLACK)
         }
-        root.addView(titleLabel)
 
         controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -236,78 +238,63 @@ class PlaybackActivity : Activity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
             )
-            setPadding(dp(28), dp(28), dp(28), dp(24))
+            setPadding(dp(48), dp(90), dp(48), dp(30))
             background = GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(0xF0000000.toInt(), 0x00000000)
+                intArrayOf(0xE6000000.toInt(), 0x99000000.toInt(), 0x00000000)
             )
             visibility = View.GONE
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
+        controls.addView(titleLabel)
 
         val icons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
 
-        btnServers = iconBtn("Servers").apply { setOnClickListener { pickServer(); showControls() } }
-        btnQuality = iconBtn("Quality").apply { setOnClickListener { pickQuality(); showControls() } }
-        btnLang = iconBtn("Language").apply { setOnClickListener { pickLanguage(); showControls() } }
-        btnCaptions = iconBtn("CC").apply { setOnClickListener { pickCaptions(); showControls() } }
+        btnPlay = iconBtn("❚❚").apply {
+            textSize = 20f
+            setOnClickListener { togglePlayPause() }
+        }
+        val btnRew = iconBtn("↺ 10").apply { setOnClickListener { seekBy(-10_000); showControls() } }
+        val btnFwd = iconBtn("10 ↻").apply { setOnClickListener { seekBy(10_000); showControls() } }
+        btnNextEp = iconBtn("Next Episode ▶|").apply {
+            setOnClickListener { playNextEpisode() }
+            visibility = View.GONE
+        }
         btnSkipIntro = iconBtn("Skip Intro").apply {
             setOnClickListener { skipIntroNow(); showControls() }
             visibility = View.GONE
         }
-        btnNextEp = iconBtn("Next Ep").apply {
-            setOnClickListener { playNextEpisode() }
-            visibility = View.GONE
-        }
-        val btnRew = iconBtn("−10").apply { setOnClickListener { seekBy(-10_000); showControls() } }
-        btnPlay = iconBtn("❚❚").apply {
-            textSize = 16f
-            setOnClickListener { togglePlayPause() }
-        }
-        val btnFwd = iconBtn("+10").apply { setOnClickListener { seekBy(10_000); showControls() } }
+        btnCaptions = iconBtn("Audio & Subtitles").apply { setOnClickListener { openMenu(0) } }
+        btnServers = iconBtn("Servers").apply { setOnClickListener { openMenu(2) } }
 
-        icons.addView(btnServers)
-        icons.addView(btnQuality)
-        icons.addView(btnLang)
-        icons.addView(btnCaptions)
-        icons.addView(btnSkipIntro)
-        icons.addView(btnNextEp)
-        icons.addView(btnRew)
         icons.addView(btnPlay)
+        icons.addView(btnRew)
         icons.addView(btnFwd)
+        icons.addView(btnNextEp)
+        icons.addView(btnSkipIntro)
+        icons.addView(btnCaptions)
+        icons.addView(btnServers)
         controls.addView(icons)
 
-        val progressRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val red = android.content.res.ColorStateList.valueOf(0xFFE50914.toInt())
+        seekBar = SeekBar(this).apply {
+            max = 1000
+            keyProgressIncrement = 3
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-
-        timePos = TextView(this).apply {
-            text = "0:00"
-            setTextColor(0xCCFFFFFF.toInt())
-            textSize = 12f
-        }
-        progressRow.addView(timePos)
-
-        seekBar = SeekBar(this).apply {
-            max = 1000
-            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            lp.marginStart = dp(12)
-            lp.marginEnd = dp(12)
-            layoutParams = lp
-            progressDrawable?.setTint(Color.WHITE)
-            thumb?.setTint(Color.WHITE)
+            ).apply { topMargin = dp(14) }
+            setPadding(dp(2), 0, dp(2), 0)
+            progressTintList = red
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x55FFFFFF)
+            thumbTintList = red
             isFocusable = true
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -320,16 +307,41 @@ class PlaybackActivity : Activity() {
                 override fun onStopTrackingTouch(sb: SeekBar?) { scheduleHide() }
             })
         }
-        progressRow.addView(seekBar)
+        controls.addView(seekBar)
 
+        val timeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        timePos = TextView(this).apply {
+            text = "0:00"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
         timeDur = TextView(this).apply {
             text = "0:00"
             setTextColor(0xCCFFFFFF.toInt())
-            textSize = 12f
+            textSize = 14f
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        progressRow.addView(timeDur)
-        controls.addView(progressRow)
+        timeRow.addView(timePos)
+        timeRow.addView(timeDur)
+        controls.addView(timeRow)
         root.addView(controls)
+
+        menu = PlayerMenu(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        root.addView(menu)
+        applyCaptionStyle()
     }
 
     private fun seekBy(deltaMs: Long) {
@@ -374,120 +386,240 @@ class PlaybackActivity : Activity() {
     }
 
     private fun updateTitleVisibility() {
-        titleLabel.visibility = if (isPaused && controlsVisible) View.VISIBLE else View.GONE
+        titleLabel.visibility = View.VISIBLE
     }
 
-    private fun pickServer() {
-        val items = mutableListOf<String>()
-        nativeStreams.forEachIndexed { i, s -> items += s.label.ifBlank { "Source ${i + 1}" } }
-        embedList.forEach { (name, _) -> items += "Embed · $name" }
-        if (items.isEmpty()) {
-            Toast.makeText(this, "No servers", Toast.LENGTH_SHORT).show()
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Servers")
-            .setItems(items.toTypedArray()) { _, which ->
-                if (which < nativeStreams.size) {
-                    nativeIndex = which
-                    startNextNative(titleText)
-                } else {
-                    embedIndex = which - nativeStreams.size
-                    openFallback(titleText, forceIndex = embedIndex)
-                }
+    // ---------- Custom Netflix-style menu (no system dialogs) ----------
+
+    private data class TrackItem(val label: String, val group: Tracks.Group, val index: Int, val selected: Boolean)
+
+    private fun openMenu(startTab: Int) {
+        captionStyleOpen = false
+        cancelHide()
+        controls.animate().cancel()
+        controls.visibility = View.GONE
+        controlsVisible = false
+        menu.show(
+            listOf(
+                MenuTab("Subtitles") { subtitleRows() },
+                MenuTab("Audio") { audioRows() },
+                MenuTab("Servers") { serverRows() },
+                MenuTab("Quality") { qualityRows() }
+            ),
+            startTab
+        )
+    }
+
+    private fun closeMenu() {
+        captionStyleOpen = false
+        menu.hide()
+        showControls()
+        btnPlay.requestFocus()
+    }
+
+    private fun tracksOf(type: Int): List<TrackItem> {
+        val exo = player ?: return emptyList()
+        val out = mutableListOf<TrackItem>()
+        exo.currentTracks.groups.forEach { g ->
+            if (g.type != type) return@forEach
+            for (i in 0 until g.length) {
+                if (!g.isTrackSupported(i)) continue
+                out += TrackItem(trackLabel(g.getTrackFormat(i), type, out.size + 1), g, i, g.isTrackSelected(i))
             }
-            .show()
-    }
-
-    private fun pickQuality() {
-        val qualities = nativeStreams.map { it.quality.ifBlank { it.label } }.filter { it.isNotBlank() }.distinct()
-        if (qualities.isEmpty()) {
-            Toast.makeText(this, "Quality follows selected server", Toast.LENGTH_SHORT).show()
-            return
         }
-        AlertDialog.Builder(this)
-            .setTitle("Quality")
-            .setItems(qualities.toTypedArray()) { _, which ->
-                val q = qualities[which]
-                val idx = nativeStreams.indexOfFirst { it.quality == q || it.label.contains(q) }
-                if (idx >= 0) {
-                    nativeIndex = idx
-                    startNextNative(titleText)
-                }
-            }
-            .show()
+        return out
     }
 
-    private fun pickLanguage() {
-        val langish = nativeStreams.map { it.label }.filter {
-            it.contains("dub", true) || it.contains("sub", true) ||
-                it.contains("eng", true) || it.contains("jpn", true) ||
-                it.contains("multi", true)
-        }.distinct()
-        if (langish.isEmpty()) {
-            Toast.makeText(this, "Language: default for this stream", Toast.LENGTH_SHORT).show()
-            return
+    private fun trackLabel(f: Format, type: Int, n: Int): String {
+        val lang = f.language?.takeIf { it.isNotBlank() && it != "und" }?.let {
+            Locale.forLanguageTag(it).getDisplayLanguage(Locale.ENGLISH).ifBlank { it }
         }
-        AlertDialog.Builder(this)
-            .setTitle("Language")
-            .setItems(langish.toTypedArray()) { _, which ->
-                val label = langish[which]
-                val idx = nativeStreams.indexOfFirst { it.label == label }
-                if (idx >= 0) {
-                    nativeIndex = idx
-                    startNextNative(titleText)
-                }
+        return when (type) {
+            C.TRACK_TYPE_AUDIO -> {
+                val base = f.label?.takeIf { it.isNotBlank() } ?: lang ?: "Audio $n"
+                val ch = when (f.channelCount) { 6 -> " · 5.1"; 8 -> " · 7.1"; 2 -> " · Stereo"; 1 -> " · Mono"; else -> "" }
+                base + ch
             }
-            .show()
-    }
-
-    private fun pickCaptions() {
-        if (currentSubs.isEmpty()) {
-            Toast.makeText(this, "No captions on this stream", Toast.LENGTH_SHORT).show()
-            return
+            C.TRACK_TYPE_VIDEO -> if (f.height > 0) "${f.height}p" else "Track $n"
+            else -> f.label?.takeIf { it.isNotBlank() } ?: lang ?: "Subtitle $n"
         }
-        val options = mutableListOf("Off")
-        options.addAll(currentSubs.map { it.label.ifBlank { it.lang.ifBlank { "Subtitle" } } })
-        AlertDialog.Builder(this)
-            .setTitle("Captions")
-            .setItems(options.toTypedArray()) { _, which ->
-                if (which == 0) {
-                    btnCaptions.text = "CC"
-                    reloadWithSubtitle(null)
-                } else {
-                    val sub = currentSubs[which - 1]
-                    btnCaptions.text = "CC·"
-                    reloadWithSubtitle(sub)
-                }
-            }
-            .show()
     }
 
-    private fun reloadWithSubtitle(sub: VodSubtitle?) {
-        val url = currentStreamUrl ?: return
+    private fun selectTrack(type: Int, t: TrackItem) {
         val exo = player ?: return
-        val pos = exo.currentPosition
-        val builder = MediaItem.Builder().setUri(url).setMimeType(currentMime)
-        if (sub != null) {
-            builder.setSubtitleConfigurations(
-                listOf(
-                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                        .setMimeType(MimeTypes.TEXT_VTT)
-                        .setLanguage(sub.lang.ifBlank { "en" })
-                        .setLabel(sub.label)
-                        .build()
-                )
-            )
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(type, false)
+            .setOverrideForType(TrackSelectionOverride(t.group.mediaTrackGroup, t.index))
+            .build()
+    }
+
+    private fun setSubtitle(t: TrackItem?) {
+        val exo = player ?: return
+        if (t == null) {
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        } else selectTrack(C.TRACK_TYPE_TEXT, t)
+        val prefs = AppPreferences.load(this)
+        AppPreferences.save(this, prefs.copy(subtitlesEnabled = t != null))
+    }
+
+    private fun subtitleRows(): List<MenuRow> {
+        if (captionStyleOpen) return captionStyleRows()
+        val exo = player
+        val textOff = exo == null || exo.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+        val rows = mutableListOf<MenuRow>()
+        rows += MenuRow("Off", selected = textOff) { setSubtitle(null); menu.refresh() }
+        tracksOf(C.TRACK_TYPE_TEXT).forEach { t ->
+            rows += MenuRow(t.label, selected = !textOff && t.selected) { setSubtitle(t); menu.refresh() }
         }
-        exo.setMediaItem(builder.build())
-        exo.prepare()
-        exo.seekTo(pos)
-        exo.playWhenReady = true
+        rows += MenuRow("Caption style   ›") { captionStyleOpen = true; menu.refresh(resetFocus = true) }
+        return rows
+    }
+
+    private fun audioRows(): List<MenuRow> {
+        val rows = mutableListOf<MenuRow>()
+        tracksOf(C.TRACK_TYPE_AUDIO).forEach { t ->
+            rows += MenuRow(t.label, selected = t.selected) { selectTrack(C.TRACK_TYPE_AUDIO, t); menu.refresh() }
+        }
+        // Separate sub / dub streams (anime): switching reloads the stream
+        val current = nativeIndex - 1
+        nativeStreams.forEachIndexed { i, s ->
+            if (s.quality == "sub" || s.quality == "dub") {
+                rows += MenuRow(s.label.removePrefix("MegaPlay · "), selected = i == current) {
+                    AppPreferences.save(this, AppPreferences.load(this).copy(animeAudio = s.quality))
+                    nativeIndex = i
+                    menu.hide()
+                    startNextNative(titleText)
+                }
+            }
+        }
+        return rows
+    }
+
+    private fun serverRows(): List<MenuRow> {
+        val rows = mutableListOf<MenuRow>()
+        val current = nativeIndex - 1
+        nativeStreams.forEachIndexed { i, s ->
+            rows += MenuRow(s.label.ifBlank { "Source ${i + 1}" }, selected = !embedFallback && i == current) {
+                nativeIndex = i
+                menu.hide()
+                startNextNative(titleText)
+            }
+        }
+        embedList.forEachIndexed { i, (name, _) ->
+            rows += MenuRow("Embed · $name", selected = embedFallback && i == embedIndex - 1) {
+                menu.hide()
+                openFallback(titleText, forceIndex = i)
+            }
+        }
+        return rows
+    }
+
+    private fun qualityRows(): List<MenuRow> {
+        val rows = mutableListOf<MenuRow>()
+        val exo = player
+        val video = tracksOf(C.TRACK_TYPE_VIDEO).distinctBy { it.label }.sortedByDescending { it.label.removeSuffix("p").toIntOrNull() ?: 0 }
+        if (exo != null && video.size > 1) {
+            val auto = exo.trackSelectionParameters.overrides.keys.none { it.type == C.TRACK_TYPE_VIDEO }
+            rows += MenuRow("Auto", selected = auto) {
+                exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
+                menu.refresh()
+            }
+            video.forEach { t ->
+                rows += MenuRow(t.label, selected = !auto && t.selected) { selectTrack(C.TRACK_TYPE_VIDEO, t); menu.refresh() }
+            }
+        } else {
+            nativeStreams.map { it.quality.ifBlank { it.label } }.filter { it.isNotBlank() && it != "sub" && it != "dub" }
+                .distinct().forEach { q ->
+                    rows += MenuRow(q) {
+                        val idx = nativeStreams.indexOfFirst { it.quality == q || it.label.contains(q) }
+                        if (idx >= 0) { nativeIndex = idx; menu.hide(); startNextNative(titleText) }
+                    }
+                }
+        }
+        return rows
+    }
+
+    // Caption style: Text color (White/Yellow/Cyan), Font size (Small/Normal/Large), Background (None/Semi/Solid)
+    private val colorOpts = listOf("white" to "White", "yellow" to "Yellow", "cyan" to "Cyan")
+    private val sizeOpts = listOf("small" to "Small", "medium" to "Normal", "large" to "Large")
+    private val bgOpts = listOf("none" to "None", "semi" to "Semi-transparent Black", "solid" to "Solid Black")
+
+    private fun bgKey(p: app.birchos.tv.data.SubtitlePrefs) = when {
+        !p.background -> "none"
+        p.backgroundOpacity >= 0.95f -> "solid"
+        else -> "semi"
+    }
+
+    private fun <T> next(opts: List<Pair<String, T>>, cur: String): String {
+        val i = opts.indexOfFirst { it.first == cur }
+        return opts[(i + 1) % opts.size].first
+    }
+
+    private fun captionStyleRows(): List<MenuRow> {
+        val p = AppPreferences.load(this).subtitle
+        fun save(sp: app.birchos.tv.data.SubtitlePrefs) {
+            AppPreferences.save(this, AppPreferences.load(this).copy(subtitle = sp))
+            applyCaptionStyle()
+            menu.refresh()
+        }
+        return listOf(
+            MenuRow("‹   Back") { captionStyleOpen = false; menu.refresh(resetFocus = true) },
+            MenuRow("Text color", AppPreferences.label(colorOpts, p.color)) { save(p.copy(color = next(colorOpts, p.color))) },
+            MenuRow("Font size", AppPreferences.label(sizeOpts, p.size)) { save(p.copy(size = next(sizeOpts, p.size))) },
+            MenuRow("Background", AppPreferences.label(bgOpts, bgKey(p))) {
+                save(when (next(bgOpts, bgKey(p))) {
+                    "none" -> p.copy(background = false)
+                    "solid" -> p.copy(background = true, backgroundOpacity = 1f)
+                    else -> p.copy(background = true, backgroundOpacity = 0.65f)
+                })
+            }
+        )
+    }
+
+    private fun applyCaptionStyle() {
+        val p = AppPreferences.load(this).subtitle
+        val fg = when (p.color) { "yellow" -> 0xFFFFEB3B.toInt(); "cyan" -> 0xFF00E5FF.toInt(); else -> Color.WHITE }
+        val bg = if (!p.background) Color.TRANSPARENT else ((p.backgroundOpacity.coerceIn(0f, 1f) * 255).toInt() shl 24)
+        val sv = playerView.subtitleView ?: return
+        sv.setStyle(CaptionStyleCompat(fg, bg, Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null))
+        sv.setFractionalTextSize(when (p.size) { "small" -> 0.042f; "large", "xlarge" -> 0.072f; else -> 0.0533f })
+    }
+
+    private fun subtitleMime(url: String): String {
+        val u = url.substringBefore('?').lowercase(Locale.US)
+        return when {
+            u.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+            u.endsWith(".ass") || u.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            else -> MimeTypes.TEXT_VTT
+        }
+    }
+
+    private fun mediaItemFor(url: String, mime: String): MediaItem {
+        val b = MediaItem.Builder().setUri(url).setMimeType(mime)
+        if (currentSubs.isNotEmpty()) {
+            b.setSubtitleConfigurations(currentSubs.mapIndexed { i, s ->
+                MediaItem.SubtitleConfiguration.Builder(Uri.parse(s.url))
+                    .setId("ext$i")
+                    .setMimeType(subtitleMime(s.url))
+                    .setLanguage(s.lang.ifBlank { null })
+                    .setLabel(s.label.ifBlank { "Subtitle ${i + 1}" })
+                    .build()
+            })
+        }
+        return b.build()
     }
 
     private fun showControls() {
-        controls.visibility = View.VISIBLE
+        if (menu.isShowing) return
         controlsVisible = true
+        controls.animate().cancel()
+        if (controls.visibility != View.VISIBLE) {
+            controls.alpha = 0f
+            controls.visibility = View.VISIBLE
+        }
+        controls.animate().alpha(1f).setDuration(180).start()
         updateTitleVisibility()
         scheduleHide()
         if (currentFocus == null || currentFocus === root || currentFocus === playerView) {
@@ -496,10 +628,12 @@ class PlaybackActivity : Activity() {
     }
 
     private fun hideControlsBar() {
-        if (isPaused) return
-        controls.visibility = View.GONE
+        if (isPaused || menu.isShowing) return
         controlsVisible = false
-        titleLabel.visibility = View.GONE
+        controls.animate().cancel()
+        controls.animate().alpha(0f).setDuration(350).withEndAction {
+            if (!controlsVisible) controls.visibility = View.GONE
+        }.start()
     }
 
     private fun toggleControls() {
@@ -589,12 +723,19 @@ class PlaybackActivity : Activity() {
         runOnUiThread { status.text = "Finding sources…" }
         val prefs = AppPreferences.load(this)
         embedList = runCatching { EndpointPolicy.embeds(id, type == ContentType.MOVIE) }.getOrDefault(emptyList())
-        val streams = runCatching { VodApi.resolve(id, type == ContentType.MOVIE) }.getOrElse {
+        // Anime: MegaPlay public endpoint first, existing resolver only if it 404s / returns nothing
+        val megaplay = if (type == ContentType.ANIME) {
+            runCatching { AnimeStreamApi.resolve(id, prefs.animeAudio) }.getOrElse {
+                Log.w(TAG, "AnimeStreamApi failed, falling back", it)
+                emptyList()
+            }
+        } else emptyList()
+        val streams = if (megaplay.isNotEmpty()) megaplay else runCatching { VodApi.resolve(id, type == ContentType.MOVIE) }.getOrElse {
             Log.e(TAG, "VodApi.resolve failed", it)
             emptyList()
         }
         // Prefer dub/sub labels for anime based on Settings
-        val ordered = if (type == ContentType.ANIME) {
+        val ordered = if (type == ContentType.ANIME && megaplay.isEmpty()) {
             val prefer = prefs.animeAudio // "sub" or "dub"
             streams.sortedByDescending { s ->
                 when {
@@ -744,6 +885,9 @@ class PlaybackActivity : Activity() {
                     if (vodId != null && !embedFallback) startNextNative(title)
                     else status.text = "Cannot play (${error.errorCodeName})"
                 }
+                override fun onTracksChanged(tracks: Tracks) {
+                    if (menu.isShowing) menu.refresh()
+                }
                 override fun onPlaybackStateChanged(state: Int) {
                     when (state) {
                         Player.STATE_BUFFERING -> {
@@ -789,7 +933,13 @@ class PlaybackActivity : Activity() {
                 }
             })
 
-            exo.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(mimeType).build())
+            val tp = AppPreferences.load(this)
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !tp.subtitlesEnabled)
+                .setPreferredTextLanguage(tp.subtitleLanguage)
+                .build()
+            applyCaptionStyle()
+            exo.setMediaItem(mediaItemFor(url, mimeType))
             val saved = WatchProgress.load(this).firstOrNull { it.id == vodId && it.type == vodType }
             if (saved != null && saved.positionMs > 5_000 && saved.durationMs > 0 &&
                 saved.positionMs < saved.durationMs - 10_000
@@ -844,6 +994,16 @@ class PlaybackActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (menu.isShowing) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_MENU) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (captionStyleOpen) { captionStyleOpen = false; menu.refresh(resetFocus = true) }
+                    else closeMenu()
+                }
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 // Seek only when chrome is HIDDEN — when chrome is up, let focus move left/right
@@ -901,8 +1061,7 @@ class PlaybackActivity : Activity() {
                     return true
                 }
                 KeyEvent.KEYCODE_MENU -> {
-                    showControls()
-                    pickServer()
+                    openMenu(2)
                     return true
                 }
             }

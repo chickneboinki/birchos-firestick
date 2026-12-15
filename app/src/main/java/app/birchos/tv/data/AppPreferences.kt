@@ -23,6 +23,7 @@ data class AppPrefs(
     val animeAudio: String = "sub",
     val animeServer: String = "megaplay",
     val accent: String = "gold",
+    val layoutMode: String = "rows",
     val skipIntro: Boolean = true,
     val skipOutro: Boolean = true,
     val autoNextEpisode: Boolean = true,
@@ -62,6 +63,7 @@ object AppPreferences {
         "videasy" to "Videasy Anime",
         "framextv" to "FrameXTV"
     )
+    val LAYOUTS = listOf("rows" to "Rows", "grid" to "Grid")
     val ACCENTS = listOf("gold" to "Gold", "blue" to "Blue", "mint" to "Mint", "rose" to "Rose", "violet" to "Violet")
 
     fun load(context: Context): AppPrefs {
@@ -85,6 +87,7 @@ object AppPreferences {
             animeAudio = p.getString("animeAudio", "sub") ?: "sub",
             animeServer = p.getString("animeServer", "megaplay") ?: "megaplay",
             accent = p.getString("accent", "gold") ?: "gold",
+            layoutMode = p.getString("layoutMode", "rows") ?: "rows",
             skipIntro = p.getBoolean("skipIntro", true),
             skipOutro = p.getBoolean("skipOutro", true),
             autoNextEpisode = p.getBoolean("autoNextEpisode", true),
@@ -111,6 +114,7 @@ object AppPreferences {
             .putString("animeAudio", prefs.animeAudio)
             .putString("animeServer", prefs.animeServer)
             .putString("accent", prefs.accent)
+            .putString("layoutMode", prefs.layoutMode)
             .putBoolean("skipIntro", prefs.skipIntro)
             .putBoolean("skipOutro", prefs.skipOutro)
             .putBoolean("autoNextEpisode", prefs.autoNextEpisode)

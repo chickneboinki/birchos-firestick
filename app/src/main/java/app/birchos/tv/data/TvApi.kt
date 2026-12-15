@@ -4,6 +4,7 @@ import app.birchos.tv.EndpointPolicy
 
 data class Channel(val id: String, val name: String, val category: String, val availability: String)
 data class ChannelCatalog(val channels: List<Channel>, val next: Int?, val categories: List<String>)
+data class Program(val start: Long, val end: Long, val title: String)
 data class LiveStream(val name: String, val url: String, val headers: Map<String, String>)
 
 class TvApi(private val origin: String) {
@@ -38,5 +39,18 @@ class TvApi(private val origin: String) {
             val time = if (start <= now) "Now" else java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date(start))
             "$time: ${program.getString("title")}"
         }
+    }
+
+    fun programs(id: String): List<Program> {
+        val json = Http.getJson(origin, "/api/public/tv/epg?ids=${Http.encode(id)}")
+        val schedules = json.optJSONArray("schedules") ?: return emptyList()
+        if (schedules.length() == 0) return emptyList()
+        val arr = schedules.getJSONObject(0).optJSONArray("programs") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val start = o.optLong("start")
+            val end = o.optLong("end")
+            if (end <= start) null else Program(start, end, o.optString("title").ifBlank { "Live programming" })
+        }.sortedBy { it.start }
     }
 }

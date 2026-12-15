@@ -20,6 +20,7 @@ import app.birchos.tv.data.UpdateChecker
 class BirchActivity : FragmentActivity() {
     private lateinit var tabBar: HorizontalGridView
     private lateinit var searchBtn: TextView
+    private lateinit var layoutBtn: TextView
     private lateinit var searchPanel: LinearLayout
     private lateinit var searchInput: EditText
     private val tabsAdapter = ArrayObjectAdapter(TabPresenter())
@@ -38,6 +39,26 @@ class BirchActivity : FragmentActivity() {
         setContentView(R.layout.activity_birch)
         tabBar = findViewById(R.id.tab_bar)
         searchBtn = findViewById(R.id.search_btn)
+        layoutBtn = findViewById(R.id.layout_btn)
+        updateLayoutBtn()
+        layoutBtn.setOnFocusChangeListener { _, focused ->
+            layoutBtn.background = ContextCompat.getDrawable(
+                this, if (focused) R.drawable.search_focus_bg else R.drawable.tab_selected_bg
+            )
+            layoutBtn.setTextColor(ContextCompat.getColor(this, if (focused) R.color.accent else R.color.text_primary))
+            layoutBtn.animate().scaleX(if (focused) 1.06f else 1f).scaleY(if (focused) 1.06f else 1f).setDuration(140).start()
+        }
+        layoutBtn.setOnClickListener { toggleLayout() }
+        layoutBtn.setOnKeyListener { _, keyCode, event ->
+            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> { tabBar.setSelectedPosition(Tab.values().lastIndex); tabBar.requestFocus(); true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { searchBtn.requestFocus(); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { focusContent(); true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A -> { toggleLayout(); true }
+                else -> false
+            }
+        }
         searchPanel = findViewById(R.id.search_panel)
         searchInput = findViewById(R.id.search_input)
 
@@ -66,7 +87,7 @@ class BirchActivity : FragmentActivity() {
                 KeyEvent.KEYCODE_DPAD_DOWN -> { focusContent(); true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (tabBar.selectedPosition >= Tab.values().lastIndex) {
-                        searchBtn.requestFocus()
+                        if (layoutBtn.visibility == View.VISIBLE) layoutBtn.requestFocus() else searchBtn.requestFocus()
                         true
                     } else false
                 }
@@ -89,8 +110,8 @@ class BirchActivity : FragmentActivity() {
             if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    tabBar.setSelectedPosition(Tab.values().lastIndex)
-                    tabBar.requestFocus()
+                    if (layoutBtn.visibility == View.VISIBLE) layoutBtn.requestFocus()
+                    else { tabBar.setSelectedPosition(Tab.values().lastIndex); tabBar.requestFocus() }
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> { focusContent(); true }
@@ -185,6 +206,7 @@ class BirchActivity : FragmentActivity() {
         }
         if (tab == currentTab && supportFragmentManager.findFragmentByTag(tab.name) != null) return
         currentTab = tab
+        updateLayoutBtn()
         val fragment = fragments.getOrPut(tab) {
             when (tab) {
                 Tab.HOME -> CatalogFragment.newInstance("home")
@@ -199,6 +221,23 @@ class BirchActivity : FragmentActivity() {
         supportFragmentManager.beginTransaction()
             .replace(R.id.content_container, fragment, tab.name)
             .commitNowAllowingStateLoss()
+    }
+
+    private fun isCatalogTab(t: Tab) = t == Tab.HOME || t == Tab.MOVIES || t == Tab.TV || t == Tab.ANIME
+
+    private fun updateLayoutBtn() {
+        if (!::layoutBtn.isInitialized) return
+        val mode = app.birchos.tv.data.AppPreferences.load(this).layoutMode
+        layoutBtn.text = "Layout: " + if (mode == "grid") "Grid" else "Rows"
+        layoutBtn.visibility = if (isCatalogTab(currentTab)) View.VISIBLE else View.GONE
+    }
+
+    private fun toggleLayout() {
+        val prefs = app.birchos.tv.data.AppPreferences.load(this)
+        val next = if (prefs.layoutMode == "grid") "rows" else "grid"
+        app.birchos.tv.data.AppPreferences.save(this, prefs.copy(layoutMode = next))
+        updateLayoutBtn()
+        fragments.values.forEach { (it as? CatalogFragment)?.reloadLayout() }
     }
 
     private fun focusContent() {

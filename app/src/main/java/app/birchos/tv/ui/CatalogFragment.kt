@@ -32,6 +32,7 @@ class CatalogFragment : RowsSupportFragment() {
 
     companion object {
         private const val ARG_SECTION = "section"
+        private const val GRID_COLUMNS = 5
         fun newInstance(section: String) = CatalogFragment().apply {
             arguments = Bundle().apply { putString(ARG_SECTION, section) }
         }
@@ -58,6 +59,13 @@ class CatalogFragment : RowsSupportFragment() {
         super.onResume()
         if (section == "home") injectContinueWatching()
     }
+
+    /** Re-render with the saved Rows/Grid preference. */
+    fun reloadLayout() {
+        if (isAdded) load(reset = true)
+    }
+
+    private fun gridMode() = app.birchos.tv.data.AppPreferences.load(requireContext()).layoutMode == "grid"
 
     fun applySearch(q: String) {
         query = q.trim()
@@ -151,11 +159,23 @@ class CatalogFragment : RowsSupportFragment() {
                         if (sec == "home") injectContinueWatching()
                     }
                     var added = 0
+                    val grid = gridMode()
                     page.rows.forEach { row ->
                         if (row.items.isEmpty()) return@forEach
-                        val itemsAdapter = ArrayObjectAdapter(CardPresenter())
-                        row.items.forEach { itemsAdapter.add(it) }
-                        rowsAdapter.add(ListRow(HeaderItem(row.title), itemsAdapter))
+                        if (grid) {
+                            // Grid mode: poster wall, 5 columns per row, vertical D-pad navigation
+                            row.items.chunked(GRID_COLUMNS).forEachIndexed { n, chunk ->
+                                val chunkAdapter = ArrayObjectAdapter(CardPresenter())
+                                chunk.forEach { chunkAdapter.add(it) }
+                                rowsAdapter.add(
+                                    if (n == 0) ListRow(HeaderItem(row.title), chunkAdapter) else ListRow(chunkAdapter)
+                                )
+                            }
+                        } else {
+                            val itemsAdapter = ArrayObjectAdapter(CardPresenter())
+                            row.items.forEach { itemsAdapter.add(it) }
+                            rowsAdapter.add(ListRow(HeaderItem(row.title), itemsAdapter))
+                        }
                         added += row.items.size
                     }
                     offset += 20

@@ -85,7 +85,7 @@ jobs:
             "versionCode": $code,
             "versionName": "$name",
             "apkUrl": "https://github.com/chickneboinki/birchos-firestick/releases/download/v1.0.0/BirchOS-Firestick.apk",
-            "changelog": "Watch Now / player stability, GitHub auto-updater (no Lovable).",
+            "changelog": "New Netflix-style player with on-screen audio/subtitle menu, MegaPlay anime streams, Rows/Grid layout toggle, TV-guide Live TV.",
             "force": false
           }
           EOF

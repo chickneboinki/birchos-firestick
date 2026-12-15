@@ -27,7 +27,9 @@ class CardPresenter : Presenter() {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.view_poster_card, parent, false)
         val holder = CardViewHolder(view)
         holder.root.setOnFocusChangeListener { v, focused ->
-            v.animate().scaleX(if (focused) 1.06f else 1f).scaleY(if (focused) 1.06f else 1f).setDuration(140).start()
+            val s = if (focused) 1.08f else 1f
+            v.animate().scaleX(s).scaleY(s).translationZ(if (focused) 12f else 0f)
+                .setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator(1.4f)).start()
         }
         return holder
     }
