@@ -7,12 +7,20 @@ import java.util.concurrent.TimeUnit
 
 data class NativeVodStream(val url: String, val mimeType: String, val label: String = "")
 
-/** Custom Player 1 direct sources — parallel provider resolve for faster first frame. */
+/** Parallel provider resolve — first working sources win. */
 object VodApi {
-    private val pool = Executors.newFixedThreadPool(2)
+    private val pool = Executors.newFixedThreadPool(4)
+
+    private val providers = listOf(
+        "Super Barbarian XVI",
+        "Royal Champion I",
+        "FLIXHQ",
+        "FLIXER",
+        "BRAVO",
+        "VIDCLOUD"
+    )
 
     fun resolve(id: String, movie: Boolean): List<NativeVodStream> {
-        val providers = listOf("Super Barbarian XVI", "Royal Champion I")
         val tasks = providers.map { provider ->
             Callable {
                 val found = mutableListOf<NativeVodStream>()
@@ -20,13 +28,14 @@ object VodApi {
                     val json = Http.getJson("https://api.framextv.tech", EndpointPolicy.streamPath(id, movie, provider))
                     if (!json.optBoolean("success", true)) return@runCatching
                     val sources = json.optJSONArray("sources") ?: return@runCatching
-                    for (index in 0 until minOf(sources.length(), 12)) {
+                    for (index in 0 until minOf(sources.length(), 16)) {
                         val row = sources.optJSONObject(index) ?: continue
-                        val url = row.optString("url")
-                        val kind = row.optString("type")
-                        if (kind != "hls" && kind != "mp4") continue
+                        val url = row.optString("url").ifBlank { continue }
+                        val kind = row.optString("type").lowercase()
+                        if (kind != "hls" && kind != "mp4" && kind != "m3u8") continue
                         if (runCatching { EndpointPolicy.hls(url) }.isFailure) continue
                         val quality = row.optString("quality").ifBlank { row.optString("label") }
+                            .ifBlank { row.optString("server") }
                         found.add(
                             NativeVodStream(
                                 url = url,
@@ -34,7 +43,7 @@ object VodApi {
                                 label = listOf(provider, quality).filter { it.isNotBlank() }.joinToString(" · ")
                             )
                         )
-                        if (found.size >= 4) break
+                        if (found.size >= 3) break
                     }
                 }
                 found
@@ -42,15 +51,13 @@ object VodApi {
         }
         val futures = tasks.map { pool.submit(it) }
         val streams = mutableListOf<NativeVodStream>()
-        // Prefer first provider that returns anything within a short window, then merge the rest
         for (future in futures) {
             runCatching {
-                val batch = future.get(8, TimeUnit.SECONDS)
+                val batch = future.get(10, TimeUnit.SECONDS)
                 streams.addAll(batch)
             }
-            if (streams.size >= 4) break
+            if (streams.size >= 6) break
         }
-        // Drain remaining quickly without blocking forever
         for (future in futures) {
             if (!future.isDone) future.cancel(true)
             else runCatching { streams.addAll(future.get()) }

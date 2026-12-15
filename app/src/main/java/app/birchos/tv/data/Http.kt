@@ -12,12 +12,14 @@ object Http {
 
     fun getJson(origin: String, path: String): JSONObject {
         val connection = URL(origin + path).openConnection() as HttpURLConnection
-        connection.connectTimeout = 10000
-        connection.readTimeout = 15000
-        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 12_000
+        connection.readTimeout = 18_000
+        connection.instanceFollowRedirects = true
         connection.setRequestProperty("Accept", "application/json")
+        connection.setRequestProperty("User-Agent", "BirchOS-TV/0.4")
         try {
-            check(connection.responseCode == 200) { "Service unavailable (${connection.responseCode}); check the published website address" }
+            val code = connection.responseCode
+            check(code in 200..299) { "Service unavailable ($code)" }
             val bytes = connection.inputStream.use { it.readBytesBounded(2_000_000) }
             return JSONObject(String(bytes, Charsets.UTF_8))
         } finally {
@@ -27,8 +29,8 @@ object Http {
 
     fun getBitmap(url: String): ByteArray {
         val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 10000
-        connection.readTimeout = 15000
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 15_000
         connection.instanceFollowRedirects = true
         try {
             check(connection.responseCode == 200) { "Image unavailable (${connection.responseCode})" }
