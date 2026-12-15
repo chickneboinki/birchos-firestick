@@ -139,12 +139,7 @@ class PlaybackActivity : Activity() {
     private fun startNextNative(title: String) {
         val stream = nativeStreams.getOrNull(nativeIndex++)
         if (stream == null) openFallback(title)
-        else {
-            // Update quality pill if present
-            findViewById<TextView>(R.id.player_quality_pill)?.text =
-                stream.label.substringAfter(" · ", stream.label).ifBlank { "Auto" }
-            startHls(stream.url, emptyMap(), title, stream.mimeType)
-        }
+        else startHls(stream.url, emptyMap(), title, stream.mimeType)
     }
 
     private fun cancelStartupTimeout() {
@@ -272,7 +267,7 @@ class PlaybackActivity : Activity() {
             if (vodId != null && player === exo && exo.playbackState != Player.STATE_READY) startNextNative(title)
         }
         startupTimeout = timeout
-        main.postDelayed(timeout, 18_000) // tighter fail-over than before
+        main.postDelayed(timeout, 18_000)
         exo.prepare()
         exo.playWhenReady = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -348,7 +343,6 @@ class PlaybackActivity : Activity() {
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> { exo.pause(); return true }
                 KeyEvent.KEYCODE_MEDIA_STOP -> { finish(); return true }
                 KeyEvent.KEYCODE_MENU -> {
-                    // Cycle native source when available
                     if (nativeStreams.isNotEmpty() && vodId != null) {
                         if (nativeIndex >= nativeStreams.size) nativeIndex = 0
                         startNextNative(titleText)
