@@ -30,7 +30,8 @@ object VodApi {
                     val sources = json.optJSONArray("sources") ?: return@runCatching
                     for (index in 0 until minOf(sources.length(), 16)) {
                         val row = sources.optJSONObject(index) ?: continue
-                        val url = row.optString("url").ifBlank { continue }
+                        val url = row.optString("url")
+                        if (url.isBlank()) continue
                         val kind = row.optString("type").lowercase()
                         if (kind != "hls" && kind != "mp4" && kind != "m3u8") continue
                         if (runCatching { EndpointPolicy.hls(url) }.isFailure) continue
