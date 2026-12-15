@@ -32,6 +32,7 @@ import app.birchos.tv.data.ProgressEntry
 import app.birchos.tv.data.Session
 import app.birchos.tv.data.WatchProgress
 import app.birchos.tv.data.VodApi
+import app.birchos.tv.data.VodStream
 import android.app.AlertDialog
 import android.app.Activity
 
@@ -50,6 +51,8 @@ class PlaybackActivity : Activity() {
     private var progressTicker: Runnable? = null
     private var startupTimeout: Runnable? = null
     private var embedFallback = false
+    private var nativeStreams: List<VodStream> = emptyList()
+    private var nativeIndex = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,11 +98,18 @@ class PlaybackActivity : Activity() {
 
     private fun playVod(id: String, type: ContentType, title: String) {
         runOnUiThread { status.text = "Loading Custom Player 1…" }
-        val stream = VodApi.resolve(id, type == ContentType.MOVIE)
+        val streams = VodApi.resolve(id, type == ContentType.MOVIE)
         runOnUiThread {
-            if (stream != null) startHls(stream.url, emptyMap(), title, stream.mimeType)
-            else openFallback(title)
+            nativeStreams = streams
+            nativeIndex = 0
+            startNextNative(title)
         }
+    }
+
+    private fun startNextNative(title: String) {
+        val stream = nativeStreams.getOrNull(nativeIndex++)
+        if (stream == null) openFallback(title)
+        else startHls(stream.url, emptyMap(), title, stream.mimeType)
     }
 
     private fun cancelStartupTimeout() {
@@ -188,7 +198,7 @@ class PlaybackActivity : Activity() {
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 status.visibility = View.VISIBLE
-                if (vodId != null && !embedFallback) openFallback(title)
+                if (vodId != null && !embedFallback) startNextNative(title)
                 else status.text = "This feed cannot play (${error.errorCodeName})"
             }
             override fun onPlaybackStateChanged(state: Int) {
@@ -223,7 +233,7 @@ class PlaybackActivity : Activity() {
             exo.seekTo(saved.positionMs)
         }
         val timeout = Runnable {
-            if (vodId != null && player === exo && exo.playbackState != Player.STATE_READY) openFallback(title)
+            if (vodId != null && player === exo && exo.playbackState != Player.STATE_READY) startNextNative(title)
         }
         startupTimeout = timeout
         main.postDelayed(timeout, 25_000)
