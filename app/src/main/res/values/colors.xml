@@ -1,17 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_base">#101a28</color>
-    <color name="bg_elevated">#17233a</color>
-    <color name="bg_scrim_top">#CC0B1220</color>
-    <color name="bg_scrim_bottom">#F2070d18</color>
-    <color name="text_primary">#FFFFFF</color>
-    <color name="text_secondary">#B7C2D6</color>
-    <color name="text_muted">#7C8AA3</color>
-    <color name="accent">#3DDC97</color>
-    <color name="accent_dim">#245C47</color>
-    <color name="focus_border">#FFFFFF</color>
-    <color name="rating_gold">#F5C84C</color>
-    <color name="tab_selected_bg">#1E2E48</color>
-    <color name="card_bg">#1A2538</color>
+    <!-- Matched to birchostvv.lovable.app site-import tokens -->
+    <color name="bg_base">#121218</color>
+    <color name="bg_elevated">#1A1A22</color>
+    <color name="bg_scrim_top">#CC121218</color>
+    <color name="bg_scrim_bottom">#F2121218</color>
+    <color name="text_primary">#F6F5F3</color>
+    <color name="text_secondary">#C4C2CC</color>
+    <color name="text_muted">#AAA8B2</color>
+    <color name="accent">#E8C15A</color>
+    <color name="accent_dim">#6B5520</color>
+    <color name="focus_border">#F6F5F3</color>
+    <color name="rating_gold">#E8C15A</color>
+    <color name="tab_selected_bg">#2A2A32</color>
+    <color name="card_bg">#1A1A22</color>
     <color name="live_badge">#E03A3A</color>
+    <color name="btn_primary_bg">#F6F5F3</color>
+    <color name="btn_primary_text">#121218</color>
+    <color name="btn_secondary_bg">#2A2A32</color>
+    <color name="rating_badge_bg">#BF121218</color>
 </resources>

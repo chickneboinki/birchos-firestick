@@ -2,14 +2,14 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B0F14">
+    android:background="@color/bg_base">
 
     <ImageView
         android:id="@+id/detail_backdrop"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="centerCrop"
-        android:alpha="0.35" />
+        android:alpha="0.32" />
 
     <View
         android:layout_width="match_parent"
@@ -30,8 +30,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textColor="@color/text_primary"
-            android:textSize="28sp"
-            android:fontFamily="sans-serif-medium"
+            android:textSize="30sp"
+            android:fontFamily="sans-serif-black"
             android:maxLines="2"
             android:ellipsize="end" />
 
@@ -45,7 +45,7 @@
                 android:id="@+id/detail_rating"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textColor="#FFD54F"
+                android:textColor="@color/rating_gold"
                 android:textSize="14sp"
                 android:layout_marginEnd="16dp" />
 
@@ -53,7 +53,7 @@
                 android:id="@+id/detail_meta"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textColor="@color/text_secondary"
+                android:textColor="@color/text_muted"
                 android:textSize="14sp" />
         </LinearLayout>
 
@@ -72,13 +72,13 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
-            android:background="@drawable/tab_selected_bg"
+            android:background="@drawable/btn_primary"
             android:paddingStart="28dp"
             android:paddingEnd="28dp"
             android:paddingTop="14dp"
             android:paddingBottom="14dp"
             android:text="@string/watch_now"
-            android:textColor="@color/text_primary"
+            android:textColor="@color/btn_primary_text"
             android:fontFamily="sans-serif-medium"
             android:textSize="16sp"
             android:focusable="true"

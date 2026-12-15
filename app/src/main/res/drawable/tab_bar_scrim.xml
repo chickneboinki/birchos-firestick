@@ -3,5 +3,5 @@
     <gradient
         android:angle="270"
         android:startColor="@color/bg_scrim_top"
-        android:endColor="#000B1220" />
+        android:endColor="#00121218" />
 </shape>

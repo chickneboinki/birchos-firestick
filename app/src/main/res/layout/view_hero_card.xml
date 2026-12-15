@@ -32,11 +32,27 @@
         android:padding="28dp">
 
         <TextView
+            android:id="@+id/hero_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/rating_badge"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:text="FEATURED"
+            android:textColor="@color/text_primary"
+            android:textSize="10sp"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.06" />
+
+        <TextView
             android:id="@+id/hero_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
             android:textColor="@color/text_primary"
-            android:textSize="34sp"
+            android:textSize="36sp"
             android:fontFamily="sans-serif-black"
             android:maxLines="1" />
 
@@ -52,7 +68,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:textColor="@color/rating_gold"
-                android:textSize="16sp"
+                android:textSize="15sp"
                 android:fontFamily="sans-serif-medium" />
 
             <TextView
@@ -60,8 +76,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="14dp"
-                android:textColor="@color/text_secondary"
-                android:textSize="16sp" />
+                android:textColor="@color/text_muted"
+                android:textSize="14sp" />
         </LinearLayout>
 
         <TextView
@@ -78,14 +94,14 @@
             android:id="@+id/hero_watch_now"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:paddingStart="22dp"
-            android:paddingEnd="22dp"
-            android:paddingTop="10dp"
-            android:paddingBottom="10dp"
-            android:background="@drawable/tab_selected_bg"
+            android:layout_marginTop="18dp"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="12dp"
+            android:background="@drawable/btn_primary"
             android:text="@string/watch_now"
-            android:textColor="@color/text_primary"
+            android:textColor="@color/btn_primary_text"
             android:fontFamily="sans-serif-medium"
             android:textSize="15sp" />
     </LinearLayout>

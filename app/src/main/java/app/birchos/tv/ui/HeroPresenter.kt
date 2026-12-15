@@ -8,6 +8,7 @@ import android.widget.TextView
 import androidx.leanback.widget.Presenter
 import app.birchos.tv.R
 import app.birchos.tv.data.CatalogItem
+import app.birchos.tv.data.ContentType
 import app.birchos.tv.data.ImageLoader
 import kotlin.math.round
 
@@ -15,6 +16,7 @@ class HeroPresenter(private val onWatchNow: (CatalogItem) -> Unit) : Presenter()
     class HeroViewHolder(view: View) : Presenter.ViewHolder(view) {
         val backdrop: ImageView = view.findViewById(R.id.hero_backdrop)
         val focusBorder: View = view.findViewById(R.id.hero_focus_border)
+        val badge: TextView = view.findViewById(R.id.hero_badge)
         val title: TextView = view.findViewById(R.id.hero_title)
         val rating: TextView = view.findViewById(R.id.hero_rating)
         val meta: TextView = view.findViewById(R.id.hero_meta)
@@ -36,9 +38,22 @@ class HeroPresenter(private val onWatchNow: (CatalogItem) -> Unit) : Presenter()
         val holder = viewHolder as HeroViewHolder
         val catalogItem = item as CatalogItem
         holder.title.text = catalogItem.title
-        holder.rating.text = "★ ${round(catalogItem.rating * 10) / 10}"
-        holder.rating.visibility = if (catalogItem.rating > 0) View.VISIBLE else View.GONE
-        holder.meta.text = catalogItem.type.wire().replaceFirstChar { it.uppercase() }
+        holder.badge.text = when (catalogItem.type) {
+            ContentType.MOVIE -> "FEATURED FILM"
+            ContentType.SERIES -> "FEATURED SERIES"
+            ContentType.ANIME -> "FEATURED ANIME"
+        }
+        if (catalogItem.rating > 0) {
+            holder.rating.visibility = View.VISIBLE
+            holder.rating.text = "★ ${round(catalogItem.rating * 10) / 10}"
+        } else {
+            holder.rating.visibility = View.GONE
+        }
+        holder.meta.text = when (catalogItem.type) {
+            ContentType.MOVIE -> "Film"
+            ContentType.SERIES -> "TV Series"
+            ContentType.ANIME -> "Anime"
+        }
         holder.overview.text = catalogItem.overview
         ImageLoader.load(holder.backdrop, catalogItem.backdrop ?: catalogItem.poster)
         holder.view.setOnClickListener { onWatchNow(catalogItem) }
