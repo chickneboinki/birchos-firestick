@@ -12,6 +12,21 @@ android {
         versionName = "0.3.1"
         buildConfigField("String", "BASE_URL", "\"${serviceUrl.trimEnd('/')}\"")
     }
+    signingConfigs {
+        create("permanentRelease") {
+            val path = providers.environmentVariable("BIRCHOS_KEYSTORE_PATH").orNull
+            if (!path.isNullOrBlank()) {
+                storeFile = file(path)
+                storeType = "PKCS12"
+                storePassword = providers.environmentVariable("KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("KEY_PASSWORD").get()
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") { signingConfig = signingConfigs.getByName("permanentRelease") }
+    }
     buildFeatures { buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -27,4 +42,12 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     testImplementation("junit:junit:4.13.2")
+}
+
+// Release builds must never silently fall back to debug or unsigned signing.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        val path = System.getenv("BIRCHOS_KEYSTORE_PATH")
+        require(!path.isNullOrBlank() && file(path).isFile) { "Permanent release keystore is required" }
+    }
 }
