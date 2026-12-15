@@ -5,19 +5,35 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-data class NativeVodStream(val url: String, val mimeType: String, val label: String = "")
+data class VodSubtitle(val url: String, val label: String, val lang: String)
 
-/** Parallel provider resolve — first working sources win. */
+data class NativeVodStream(
+    val url: String,
+    val mimeType: String,
+    val label: String = "",
+    val quality: String = "",
+    val subtitles: List<VodSubtitle> = emptyList()
+)
+
+/** Parallel provider resolve — all available framextv movie_tv providers. */
 object VodApi {
-    private val pool = Executors.newFixedThreadPool(4)
+    private val pool = Executors.newFixedThreadPool(6)
 
+    // Names must match framextv /api/providers "name" field
     private val providers = listOf(
         "Super Barbarian XVI",
         "Royal Champion I",
-        "FLIXHQ",
-        "FLIXER",
-        "BRAVO",
-        "VIDCLOUD"
+        "Bowler XVIII",
+        "Giant XI",
+        "Musketeer I",
+        "Electro Dragon I",
+        "Executioner I",
+        "Skeleton King I",
+        "Goblin I",
+        "Root Rider I",
+        "Big Daddy I",
+        "Ice Wizard I",
+        "Archer Queen I"
     )
 
     fun resolve(id: String, movie: Boolean): List<NativeVodStream> {
@@ -27,6 +43,21 @@ object VodApi {
                 runCatching {
                     val json = Http.getJson("https://api.framextv.tech", EndpointPolicy.streamPath(id, movie, provider))
                     if (!json.optBoolean("success", true)) return@runCatching
+                    val subs = mutableListOf<VodSubtitle>()
+                    val subArr = json.optJSONArray("subtitles")
+                    if (subArr != null) {
+                        for (i in 0 until minOf(subArr.length(), 40)) {
+                            val s = subArr.optJSONObject(i) ?: continue
+                            val u = s.optString("url")
+                            if (u.isBlank()) continue
+                            if (runCatching { EndpointPolicy.hls(u) }.isFailure) continue
+                            subs += VodSubtitle(
+                                url = u,
+                                label = s.optString("label").ifBlank { s.optString("language") }.ifBlank { s.optString("lang") },
+                                lang = s.optString("lang").ifBlank { s.optString("language") }
+                            )
+                        }
+                    }
                     val sources = json.optJSONArray("sources") ?: return@runCatching
                     for (index in 0 until minOf(sources.length(), 16)) {
                         val row = sources.optJSONObject(index) ?: continue
@@ -41,7 +72,9 @@ object VodApi {
                             NativeVodStream(
                                 url = url,
                                 mimeType = if (kind == "mp4") "video/mp4" else "application/x-mpegURL",
-                                label = listOf(provider, quality).filter { it.isNotBlank() }.joinToString(" · ")
+                                label = listOf(provider, quality).filter { it.isNotBlank() }.joinToString(" · "),
+                                quality = quality,
+                                subtitles = subs
                             )
                         )
                         if (found.size >= 3) break
@@ -54,10 +87,10 @@ object VodApi {
         val streams = mutableListOf<NativeVodStream>()
         for (future in futures) {
             runCatching {
-                val batch = future.get(10, TimeUnit.SECONDS)
+                val batch = future.get(12, TimeUnit.SECONDS)
                 streams.addAll(batch)
             }
-            if (streams.size >= 6) break
+            if (streams.size >= 8) break
         }
         for (future in futures) {
             if (!future.isDone) future.cancel(true)

@@ -8,8 +8,8 @@ android {
         applicationId = "app.birchos.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.4.2"
+        versionCode = 16
+        versionName = "0.4.3"
         buildConfigField("String", "BASE_URL", "\"${serviceUrl.trimEnd('/')}\"")
         buildConfigField("String", "UPDATE_JSON_URL", "\"https://github.com/chickneboinki/birchos-firestick/releases/download/v1.0.0/version.json\"")
         buildConfigField("String", "APK_DOWNLOAD_URL", "\"https://github.com/chickneboinki/birchos-firestick/releases/download/v1.0.0/BirchOS-Firestick.apk\"")
