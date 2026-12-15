@@ -2,12 +2,12 @@ package app.birchos.tv.data
 
 import app.birchos.tv.EndpointPolicy
 
-data class VodStream(val url: String, val mimeType: String)
+data class NativeVodStream(val url: String, val mimeType: String)
 
 /** Custom Player 1 direct sources, without requiring an iframe or a relay account. */
 object VodApi {
-    fun resolve(id: String, movie: Boolean): List<VodStream> {
-        val streams = mutableListOf<VodStream>()
+    fun resolve(id: String, movie: Boolean): List<NativeVodStream> {
+        val streams = mutableListOf<NativeVodStream>()
         for (provider in listOf("Super Barbarian XVI", "Royal Champion I")) {
             runCatching {
                 val json = Http.getJson("https://api.framextv.tech", EndpointPolicy.streamPath(id, movie, provider))
@@ -19,7 +19,7 @@ object VodApi {
                     val kind = row.optString("type")
                     if (kind != "hls" && kind != "mp4") continue
                     if (runCatching { EndpointPolicy.hls(url) }.isFailure) continue
-                    streams.add(VodStream(url, if (kind == "mp4") "video/mp4" else "application/x-mpegURL"))
+                    streams.add(NativeVodStream(url, if (kind == "mp4") "video/mp4" else "application/x-mpegURL"))
                     if (streams.size >= 8) break
                 }
             }.getOrNull()

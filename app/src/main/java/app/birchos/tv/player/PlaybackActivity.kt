@@ -32,7 +32,7 @@ import app.birchos.tv.data.ProgressEntry
 import app.birchos.tv.data.Session
 import app.birchos.tv.data.WatchProgress
 import app.birchos.tv.data.VodApi
-import app.birchos.tv.data.VodStream
+import app.birchos.tv.data.NativeVodStream
 import android.app.AlertDialog
 import android.app.Activity
 
@@ -51,7 +51,7 @@ class PlaybackActivity : Activity() {
     private var progressTicker: Runnable? = null
     private var startupTimeout: Runnable? = null
     private var embedFallback = false
-    private var nativeStreams: List<VodStream> = emptyList()
+    private var nativeStreams: List<NativeVodStream> = emptyList()
     private var nativeIndex = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
