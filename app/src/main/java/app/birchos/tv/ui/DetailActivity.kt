@@ -8,16 +8,15 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.widget.TextView
+import android.widget.Toast
 import androidx.leanback.widget.ArrayObjectAdapter
 import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.ItemBridgeAdapter
-import androidx.leanback.widget.VerticalGridView
 import app.birchos.tv.R
 import app.birchos.tv.data.ContentType
 import app.birchos.tv.data.DetailInfo
 import app.birchos.tv.data.Episode
 import app.birchos.tv.data.ImageLoader
-import app.birchos.tv.data.Season
 import app.birchos.tv.data.Session
 import app.birchos.tv.player.PlaybackActivity
 import kotlin.math.round
@@ -31,14 +30,25 @@ class DetailActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_detail)
         window.decorView.setBackgroundColor(0xFF0B0F14.toInt())
-        val id = intent.getStringExtra(EXTRA_ID) ?: return finish()
-        val type = runCatching { ContentType.valueOf(intent.getStringExtra(EXTRA_TYPE) ?: "") }.getOrNull() ?: return finish()
+        val id = intent.getStringExtra(EXTRA_ID)
+        if (id.isNullOrBlank()) {
+            Toast.makeText(this, "Missing title id", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        val type = runCatching { ContentType.valueOf(intent.getStringExtra(EXTRA_TYPE) ?: "") }.getOrNull()
+        if (type == null) {
+            Toast.makeText(this, "Unknown title type", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
         findViewById<TextView>(R.id.detail_title).text = resources.getString(R.string.loading)
         Session.worker.execute {
             runCatching { Session.catalogApi.detail(id, type) }
                 .onSuccess { info -> main.post { if (!isFinishing) bind(info) } }
                 .onFailure { error -> main.post {
-                    if (!isFinishing) findViewById<TextView>(R.id.detail_title).text = error.message ?: "Unavailable"
+                    if (!isFinishing) findViewById<TextView>(R.id.detail_title).text =
+                        error.message ?: "Unavailable"
                 } }
         }
     }
@@ -59,10 +69,11 @@ class DetailActivity : Activity() {
         watch.isFocusableInTouchMode = true
         watch.isClickable = true
         watch.setOnClickListener { watchNow() }
-        // Firestick D-pad CENTER / ENTER often bypass plain click listeners on TextView
         watch.setOnKeyListener { _, keyCode, event ->
             if (event.action == KeyEvent.ACTION_UP &&
-                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_BUTTON_A)
+                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    keyCode == KeyEvent.KEYCODE_ENTER ||
+                    keyCode == KeyEvent.KEYCODE_BUTTON_A)
             ) {
                 watchNow()
                 true
@@ -123,14 +134,21 @@ class DetailActivity : Activity() {
     }
 
     private fun watchNow() {
-        val info = detail ?: return
+        val info = detail
+        if (info == null) {
+            Toast.makeText(this, "Still loading…", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (info.seasons.isEmpty()) {
+            // Movie / single-title path
             launchPlayback(info.id, info.type, info.title, info.poster)
             return
         }
         val episode = info.seasons.getOrNull(selectedSeason)?.episodes?.firstOrNull()
-        if (episode != null) watchEpisode(episode) else {
-            findViewById<TextView>(R.id.detail_overview).text = "No episodes loaded yet — pick a season"
+        if (episode != null) {
+            watchEpisode(episode)
+        } else {
+            Toast.makeText(this, "Pick a season / episode first", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -140,6 +158,10 @@ class DetailActivity : Activity() {
     }
 
     private fun launchPlayback(id: String, type: ContentType, title: String, poster: String?) {
+        if (id.isBlank()) {
+            Toast.makeText(this, "No stream id for this title", Toast.LENGTH_SHORT).show()
+            return
+        }
         startActivity(Intent(this, PlaybackActivity::class.java).apply {
             putExtra(PlaybackActivity.EXTRA_VOD_ID, id)
             putExtra(PlaybackActivity.EXTRA_VOD_TYPE, type.name)

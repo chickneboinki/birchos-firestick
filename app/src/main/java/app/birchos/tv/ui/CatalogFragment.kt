@@ -12,9 +12,11 @@ import androidx.leanback.widget.ListRowPresenter
 import androidx.leanback.widget.OnItemViewClickedListener
 import androidx.leanback.widget.OnItemViewSelectedListener
 import app.birchos.tv.data.CatalogItem
+import app.birchos.tv.data.ContentType
 import app.birchos.tv.data.ProgressEntry
 import app.birchos.tv.data.Session
 import app.birchos.tv.data.WatchProgress
+import app.birchos.tv.player.PlaybackActivity
 
 class CatalogFragment : RowsSupportFragment() {
     private val main = Handler(Looper.getMainLooper())
@@ -70,6 +72,21 @@ class CatalogFragment : RowsSupportFragment() {
         })
     }
 
+    /** Hero Watch Now — movies play immediately, series open detail for episode pick. */
+    private fun playOrDetail(item: CatalogItem) {
+        if (item.type == ContentType.MOVIE) {
+            val context = requireContext()
+            context.startActivity(Intent(context, PlaybackActivity::class.java).apply {
+                putExtra(PlaybackActivity.EXTRA_VOD_ID, item.id)
+                putExtra(PlaybackActivity.EXTRA_VOD_TYPE, item.type.name)
+                putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
+                putExtra(PlaybackActivity.EXTRA_POSTER, item.poster)
+            })
+        } else {
+            openDetail(item)
+        }
+    }
+
     private fun openProgress(entry: ProgressEntry) {
         val context = requireContext()
         context.startActivity(Intent(context, DetailActivity::class.java).apply {
@@ -81,7 +98,6 @@ class CatalogFragment : RowsSupportFragment() {
     private fun injectContinueWatching() {
         if (!isAdded) return
         val entries = WatchProgress.load(requireContext())
-        // Remove existing Continue Watching row if present
         for (i in rowsAdapter.size() - 1 downTo 0) {
             val row = rowsAdapter[i] as? ListRow ?: continue
             if (row.headerItem?.name == "Continue Watching") rowsAdapter.removeItems(i, 1)
@@ -123,7 +139,12 @@ class CatalogFragment : RowsSupportFragment() {
                     if (reset) {
                         rowsAdapter.clear()
                         page.hero?.let { hero ->
-                            val heroAdapter = ArrayObjectAdapter(HeroPresenter(::openDetail))
+                            val heroAdapter = ArrayObjectAdapter(
+                                HeroPresenter(
+                                    onOpen = ::openDetail,
+                                    onPlay = ::playOrDetail
+                                )
+                            )
                             heroAdapter.add(hero)
                             rowsAdapter.add(ListRow(heroAdapter))
                         }

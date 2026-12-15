@@ -1,5 +1,6 @@
 package app.birchos.tv.ui
 
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -12,7 +13,10 @@ import app.birchos.tv.data.ContentType
 import app.birchos.tv.data.ImageLoader
 import kotlin.math.round
 
-class HeroPresenter(private val onWatchNow: (CatalogItem) -> Unit) : Presenter() {
+class HeroPresenter(
+    private val onOpen: (CatalogItem) -> Unit,
+    private val onPlay: (CatalogItem) -> Unit
+) : Presenter() {
     class HeroViewHolder(view: View) : Presenter.ViewHolder(view) {
         val backdrop: ImageView = view.findViewById(R.id.hero_backdrop)
         val focusBorder: View = view.findViewById(R.id.hero_focus_border)
@@ -56,17 +60,19 @@ class HeroPresenter(private val onWatchNow: (CatalogItem) -> Unit) : Presenter()
         }
         holder.overview.text = catalogItem.overview
         ImageLoader.load(holder.backdrop, catalogItem.backdrop ?: catalogItem.poster)
-        holder.view.setOnClickListener { onWatchNow(catalogItem) }
+        // Poster / card → detail page
+        holder.view.setOnClickListener { onOpen(catalogItem) }
+        // Watch Now → play (movies) or detail (series)
         holder.watchNow.isFocusable = true
         holder.watchNow.isClickable = true
-        holder.watchNow.setOnClickListener { onWatchNow(catalogItem) }
+        holder.watchNow.setOnClickListener { onPlay(catalogItem) }
         holder.watchNow.setOnKeyListener { _, keyCode, event ->
-            if (event.action == android.view.KeyEvent.ACTION_UP &&
-                (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
-                 keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
-                 keyCode == android.view.KeyEvent.KEYCODE_BUTTON_A)
+            if (event.action == KeyEvent.ACTION_UP &&
+                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    keyCode == KeyEvent.KEYCODE_ENTER ||
+                    keyCode == KeyEvent.KEYCODE_BUTTON_A)
             ) {
-                onWatchNow(catalogItem)
+                onPlay(catalogItem)
                 true
             } else false
         }
