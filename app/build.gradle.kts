@@ -8,8 +8,8 @@ android {
         applicationId = "app.birchos.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.3.4"
+        versionCode = 8
+        versionName = "0.3.5"
         buildConfigField("String", "BASE_URL", "\"${serviceUrl.trimEnd('/')}\"")
     }
     signingConfigs {

@@ -17,6 +17,7 @@ import app.birchos.tv.data.UpdateChecker
 
 class BirchActivity : FragmentActivity() {
     private lateinit var tabBar: HorizontalGridView
+    private lateinit var searchBtn: TextView
     private val tabsAdapter = ArrayObjectAdapter(TabPresenter())
     private var currentTab = Tab.HOME
     private val fragments = mutableMapOf<Tab, androidx.fragment.app.Fragment>()
@@ -31,6 +32,7 @@ class BirchActivity : FragmentActivity() {
         }
         setContentView(R.layout.activity_birch)
         tabBar = findViewById(R.id.tab_bar)
+        searchBtn = findViewById(R.id.search_btn)
         Tab.values().forEach { tabsAdapter.add(TabItem(it)) }
         val bridge = ItemBridgeAdapter(tabsAdapter)
         tabBar.adapter = bridge
@@ -45,19 +47,42 @@ class BirchActivity : FragmentActivity() {
             }
         })
         tabBar.setOnKeyInterceptListener { event ->
-            if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                focusContent()
-                true
-            } else false
+            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyInterceptListener false
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    focusContent()
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    // Last tab → Search
+                    if (tabBar.selectedPosition >= Tab.values().lastIndex) {
+                        searchBtn.requestFocus()
+                        true
+                    } else false
+                }
+                else -> false
+            }
         }
 
-        findViewById<TextView>(R.id.search_btn).setOnClickListener { openSearch() }
-        findViewById<TextView>(R.id.search_btn).setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_UP &&
-                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
-            ) {
-                openSearch()
-                true
+        searchBtn.setOnClickListener { openSearch() }
+        searchBtn.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        tabBar.setSelectedPosition(Tab.values().lastIndex)
+                        tabBar.requestFocus()
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        focusContent()
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        openSearch()
+                        true
+                    }
+                    else -> false
+                }
             } else false
         }
 
@@ -141,7 +166,7 @@ class BirchActivity : FragmentActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
             val focused = currentFocus
-            if (focused != null && focused.id != R.id.tab_bar && !isDescendantOfTabBar(focused)) {
+            if (focused != null && focused.id != R.id.tab_bar && !isDescendantOfTabBar(focused) && focused !== searchBtn) {
                 val container = findViewById<View>(R.id.content_container)
                 val movedWithinContent =
                     focused.focusSearch(View.FOCUS_UP)?.let { isDescendantOf(it, container) } == true

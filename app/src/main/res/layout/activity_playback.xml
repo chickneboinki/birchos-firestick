@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@android:color/black">
@@ -7,7 +8,13 @@
     <androidx.media3.ui.PlayerView
         android:id="@+id/player_view"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        app:controller_layout_id="@layout/exo_player_control_view"
+        app:show_timeout="4500"
+        app:hide_on_touch="true"
+        app:use_controller="true"
+        app:resize_mode="fit"
+        app:surface_type="surface_view" />
 
     <WebView
         android:id="@+id/vod_webview"
@@ -24,4 +31,16 @@
         android:textSize="16sp"
         android:background="#AA000000"
         android:padding="16dp" />
+
+    <!-- Top server / source chips (filled at runtime when native streams resolve) -->
+    <LinearLayout
+        android:id="@+id/source_chips"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:orientation="horizontal"
+        android:gravity="end"
+        android:paddingTop="28dp"
+        android:paddingEnd="28dp"
+        android:paddingStart="28dp" />
 </FrameLayout>

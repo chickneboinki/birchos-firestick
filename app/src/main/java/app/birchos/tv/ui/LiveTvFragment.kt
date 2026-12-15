@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -46,6 +47,15 @@ class LiveTvFragment(private val sports: Boolean = false) : Fragment(R.layout.fr
         val grid = view.findViewById<VerticalGridView>(R.id.live_grid)
         grid.setNumColumns(1)
         grid.adapter = ItemBridgeAdapter(itemsAdapter)
+        // Escape to tab bar when already at the top of the channel list
+        grid.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                if (grid.selectedPosition <= 0) {
+                    (activity as? BirchActivity)?.focusTabBar()
+                    true
+                } else false
+            } else false
+        }
         grid.setOnChildViewHolderSelectedListener(object : OnChildViewHolderSelectedListener() {
             override fun onChildViewHolderSelected(
                 parent: RecyclerView,
@@ -65,8 +75,8 @@ class LiveTvFragment(private val sports: Boolean = false) : Fragment(R.layout.fr
             selected?.let(::tune)
         }
         view.findViewById<TextView>(R.id.preview_watch).setOnKeyListener { _, keyCode, event ->
-            if (event.action == android.view.KeyEvent.ACTION_UP &&
-                (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER)
+            if (event.action == KeyEvent.ACTION_UP &&
+                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
             ) {
                 selected?.let(::tune)
                 true
@@ -123,7 +133,6 @@ class LiveTvFragment(private val sports: Boolean = false) : Fragment(R.layout.fr
                     addComingChip(coming, "—", "Schedule unavailable")
                     return@post
                 }
-                // First line is current / now when present
                 val nowLine = lines.first()
                 val nowParts = nowLine.split(":", limit = 2)
                 if (nowParts.size == 2) {

@@ -2,6 +2,7 @@ package app.birchos.tv.ui
 
 import android.app.AlertDialog
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -18,7 +19,6 @@ import app.birchos.tv.BuildConfig
 import app.birchos.tv.R
 import app.birchos.tv.data.AppPreferences
 import app.birchos.tv.data.AppPrefs
-import app.birchos.tv.data.SubtitlePrefs
 import app.birchos.tv.data.UpdateChecker
 
 private sealed class SettingItem {
@@ -40,6 +40,16 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         val list = view.findViewById<VerticalGridView>(R.id.settings_list)
         list.setNumColumns(1)
         list.adapter = ItemBridgeAdapter(rows)
+        // Escape to tab bar when already at the top of Settings
+        list.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                val pos = list.selectedPosition
+                if (pos <= 0) {
+                    (activity as? BirchActivity)?.focusTabBar()
+                    true
+                } else false
+            } else false
+        }
         rebuild()
         list.requestFocus()
     }

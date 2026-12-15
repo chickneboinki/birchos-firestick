@@ -1,6 +1,8 @@
 package app.birchos.tv.player
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -14,7 +16,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -28,13 +32,11 @@ import androidx.media3.ui.PlayerView
 import app.birchos.tv.EndpointPolicy
 import app.birchos.tv.R
 import app.birchos.tv.data.ContentType
+import app.birchos.tv.data.NativeVodStream
 import app.birchos.tv.data.ProgressEntry
 import app.birchos.tv.data.Session
-import app.birchos.tv.data.WatchProgress
 import app.birchos.tv.data.VodApi
-import app.birchos.tv.data.NativeVodStream
-import android.app.AlertDialog
-import android.app.Activity
+import app.birchos.tv.data.WatchProgress
 
 @UnstableApi
 class PlaybackActivity : Activity() {
@@ -102,14 +104,47 @@ class PlaybackActivity : Activity() {
         runOnUiThread {
             nativeStreams = streams
             nativeIndex = 0
+            bindSourceChips()
             startNextNative(title)
+        }
+    }
+
+    private fun bindSourceChips() {
+        val row = findViewById<LinearLayout>(R.id.source_chips) ?: return
+        row.removeAllViews()
+        nativeStreams.take(4).forEachIndexed { index, stream ->
+            val pill = TextView(this).apply {
+                text = stream.label.ifBlank { "Source ${index + 1}" }
+                setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                textSize = 11f
+                setPadding(18, 10, 18, 10)
+                background = ContextCompat.getDrawable(context, R.drawable.player_pill)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                if (index > 0) lp.marginStart = 8
+                layoutParams = lp
+                isFocusable = true
+                isClickable = true
+                setOnClickListener {
+                    nativeIndex = index
+                    startNextNative(titleText)
+                }
+            }
+            row.addView(pill)
         }
     }
 
     private fun startNextNative(title: String) {
         val stream = nativeStreams.getOrNull(nativeIndex++)
         if (stream == null) openFallback(title)
-        else startHls(stream.url, emptyMap(), title, stream.mimeType)
+        else {
+            // Update quality pill if present
+            findViewById<TextView>(R.id.player_quality_pill)?.text =
+                stream.label.substringAfter(" · ", stream.label).ifBlank { "Auto" }
+            startHls(stream.url, emptyMap(), title, stream.mimeType)
+        }
     }
 
     private fun cancelStartupTimeout() {
@@ -156,7 +191,6 @@ class PlaybackActivity : Activity() {
             }
             override fun onPageFinished(view: WebView, loadedUrl: String) {
                 if (!failedLoad) {
-                    // HTML loading is not proof that a video has started.
                     status.text = "Fallback loaded. Press OK to play. Menu: choose source."
                     view.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.play().catch(function(){});});", null)
                 }
@@ -189,12 +223,14 @@ class PlaybackActivity : Activity() {
         val http = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(headers)
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(12_000)
         val exo = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build()
         player = exo
         session = MediaSession.Builder(this, exo).build()
         playerView.player = exo
+        playerView.setControllerShowTimeoutMs(4500)
+        playerView.setControllerHideOnTouch(true)
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 status.visibility = View.VISIBLE
@@ -211,6 +247,7 @@ class PlaybackActivity : Activity() {
                         cancelStartupTimeout()
                         status.visibility = View.GONE
                         startProgressTicker()
+                        playerView.showController()
                     }
                     Player.STATE_ENDED -> {
                         status.visibility = View.VISIBLE
@@ -225,7 +262,6 @@ class PlaybackActivity : Activity() {
             }
         })
         exo.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(mimeType).build())
-        // Resume if we have saved progress for this id
         val saved = WatchProgress.load(this).firstOrNull { it.id == vodId && it.type == vodType }
         if (saved != null && saved.positionMs > 5_000 && saved.durationMs > 0 &&
             saved.positionMs < saved.durationMs - 10_000
@@ -236,7 +272,7 @@ class PlaybackActivity : Activity() {
             if (vodId != null && player === exo && exo.playbackState != Player.STATE_READY) startNextNative(title)
         }
         startupTimeout = timeout
-        main.postDelayed(timeout, 25_000)
+        main.postDelayed(timeout, 18_000) // tighter fail-over than before
         exo.prepare()
         exo.playWhenReady = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -311,6 +347,14 @@ class PlaybackActivity : Activity() {
                 KeyEvent.KEYCODE_MEDIA_PLAY -> { exo.play(); return true }
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> { exo.pause(); return true }
                 KeyEvent.KEYCODE_MEDIA_STOP -> { finish(); return true }
+                KeyEvent.KEYCODE_MENU -> {
+                    // Cycle native source when available
+                    if (nativeStreams.isNotEmpty() && vodId != null) {
+                        if (nativeIndex >= nativeStreams.size) nativeIndex = 0
+                        startNextNative(titleText)
+                        return true
+                    }
+                }
             }
         }
         return super.dispatchKeyEvent(event)
