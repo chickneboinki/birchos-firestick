@@ -14,7 +14,6 @@ import android.util.Log
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import app.birchos.tv.BuildConfig
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -30,16 +29,7 @@ data class AppUpdate(
 
 /**
  * Checks {origin}/api/public/app/version for a newer APK.
- * Expected JSON:
- * {
- *   "versionCode": 3,
- *   "versionName": "0.3.0",
- *   "apkUrl": "https://.../BirchOS-TV.apk",
- *   "changelog": "optional",
- *   "force": false
- * }
- *
- * Also accepts GitHub Releases asset URLs. Download + FileProvider install.
+ * Downloads over HTTPS and installs via FileProvider (same package, signature permitting).
  */
 object UpdateChecker {
     private const val TAG = "BirchUpdate"
@@ -48,28 +38,63 @@ object UpdateChecker {
     private const val KEY_SKIPPED = "skipped_code"
     private val main = Handler(Looper.getMainLooper())
 
-    /** Call from main activity after Session is connected. Non-blocking. */
+    /** Launch path: respects auto-check pref and 6-hour throttle unless forcePrompt. */
     fun checkOnLaunch(activity: Activity, forcePrompt: Boolean = false) {
         if (!Session.isConnected) return
+        if (!forcePrompt && !AppPreferences.load(activity).autoCheckUpdates) return
         val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val last = prefs.getLong(KEY_LAST_CHECK, 0L)
         val now = System.currentTimeMillis()
-        // At most once every 6 hours unless forced
         if (!forcePrompt && now - last < 6 * 60 * 60 * 1000L) return
         prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
+        runCheck(activity, forcePrompt = forcePrompt, silentIfCurrent = true)
+    }
 
+    /** Settings "Check for updates" — always runs, always reports result. */
+    fun checkNow(activity: Activity) {
+        if (!Session.isConnected) {
+            Toast.makeText(activity, "Connect to BirchOS first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
+        Toast.makeText(activity, "Checking for updates…", Toast.LENGTH_SHORT).show()
+        runCheck(activity, forcePrompt = true, silentIfCurrent = false)
+    }
+
+    private fun runCheck(activity: Activity, forcePrompt: Boolean, silentIfCurrent: Boolean) {
         Session.worker.execute {
             runCatching { fetchUpdate(Session.origin) }
                 .onSuccess { update ->
-                    if (update == null) return@onSuccess
-                    if (update.versionCode <= BuildConfig.VERSION_CODE) return@onSuccess
-                    val skipped = prefs.getInt(KEY_SKIPPED, 0)
-                    if (!forcePrompt && !update.force && skipped == update.versionCode) return@onSuccess
                     main.post {
-                        if (!activity.isFinishing) prompt(activity, update)
+                        if (activity.isFinishing) return@post
+                        if (update == null) {
+                            if (!silentIfCurrent) Toast.makeText(activity, "Update info unavailable", Toast.LENGTH_LONG).show()
+                            return@post
+                        }
+                        if (update.versionCode <= BuildConfig.VERSION_CODE) {
+                            if (!silentIfCurrent) {
+                                Toast.makeText(
+                                    activity,
+                                    "You're up to date — ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            return@post
+                        }
+                        val skipped = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_SKIPPED, 0)
+                        if (!forcePrompt && !update.force && skipped == update.versionCode) return@post
+                        prompt(activity, update)
                     }
                 }
-                .onFailure { e -> Log.w(TAG, "update check failed: ${e.message}") }
+                .onFailure { e ->
+                    Log.w(TAG, "update check failed: ${e.message}")
+                    main.post {
+                        if (!silentIfCurrent && !activity.isFinishing) {
+                            Toast.makeText(activity, "Update check failed: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
         }
     }
 
@@ -97,12 +122,13 @@ object UpdateChecker {
                 append("\n\n")
                 append(update.changelog.take(400))
             }
+            append("\n\nInstalls over the current app when the signing certificate matches.")
         }
         val builder = AlertDialog.Builder(activity)
             .setTitle("Update available")
             .setMessage(message)
             .setCancelable(!update.force)
-            .setPositiveButton("Update") { _, _ -> startDownload(activity, update) }
+            .setPositiveButton("Download & install") { _, _ -> startDownload(activity, update) }
         if (!update.force) {
             builder.setNegativeButton("Later") { d, _ -> d.dismiss() }
             builder.setNeutralButton("Skip this version") { _, _ ->
@@ -114,12 +140,11 @@ object UpdateChecker {
     }
 
     private fun startDownload(activity: Activity, update: AppUpdate) {
-        // Android 8+ needs install-unknown-apps permission for this package
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (!activity.packageManager.canRequestPackageInstalls()) {
                 AlertDialog.Builder(activity)
                     .setTitle("Allow installs")
-                    .setMessage("Firestick needs permission to install updates from BirchOS. Open settings, enable it, then tap Update again.")
+                    .setMessage("Firestick needs permission to install updates from BirchOS. Open settings, enable it, then check again.")
                     .setPositiveButton("Open settings") { _, _ ->
                         try {
                             activity.startActivity(
@@ -189,10 +214,7 @@ object UpdateChecker {
                         if (n < 0) break
                         output.write(buf, 0, n)
                         readTotal += n
-                        if (total > 0) {
-                            onProgress(((readTotal * 100) / total).toInt().coerceIn(0, 100))
-                        }
-                        // Cap ~250 MB
+                        if (total > 0) onProgress(((readTotal * 100) / total).toInt().coerceIn(0, 100))
                         check(readTotal <= 250L * 1024 * 1024) { "APK too large" }
                     }
                     output.flush()
@@ -206,11 +228,7 @@ object UpdateChecker {
     }
 
     private fun installApk(activity: Activity, file: File) {
-        val uri = FileProvider.getUriForFile(
-            activity,
-            "${activity.packageName}.fileprovider",
-            file
-        )
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

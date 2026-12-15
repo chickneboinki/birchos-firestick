@@ -8,8 +8,8 @@ android {
         applicationId = "app.birchos.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.3.3"
+        versionCode = 7
+        versionName = "0.3.4"
         buildConfigField("String", "BASE_URL", "\"${serviceUrl.trimEnd('/')}\"")
     }
     signingConfigs {
@@ -44,7 +44,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-// Release builds must never silently fall back to debug or unsigned signing.
 tasks.matching { it.name == "preReleaseBuild" }.configureEach {
     doFirst {
         val path = System.getenv("BIRCHOS_KEYSTORE_PATH")

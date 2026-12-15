@@ -10,7 +10,8 @@ import app.birchos.tv.R
 
 enum class Tab(val label: Int) {
     HOME(R.string.tab_home), MOVIES(R.string.tab_movies), TV(R.string.tab_tv),
-    ANIME(R.string.tab_anime), LIVE(R.string.tab_live), SPORTS(R.string.tab_sports)
+    ANIME(R.string.tab_anime), LIVE(R.string.tab_live), SPORTS(R.string.tab_sports),
+    SETTINGS(R.string.tab_settings)
 }
 
 class TabItem(val tab: Tab) {

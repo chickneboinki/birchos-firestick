@@ -63,7 +63,6 @@ class BirchActivity : FragmentActivity() {
 
         selectTab(Tab.HOME, refreshAdapter = true)
         tabBar.requestFocus()
-        // Silent version check against Lovable /api/public/app/version
         UpdateChecker.checkOnLaunch(this)
     }
 
@@ -81,7 +80,6 @@ class BirchActivity : FragmentActivity() {
             .setView(input)
             .setPositiveButton("Go") { _, _ ->
                 val q = input.text?.toString()?.trim().orEmpty()
-                // Prefer current catalog tab; fall back to Home
                 val frag = fragments[currentTab] as? CatalogFragment
                     ?: fragments[Tab.HOME] as? CatalogFragment
                 if (frag != null) {
@@ -122,6 +120,7 @@ class BirchActivity : FragmentActivity() {
                 Tab.ANIME -> CatalogFragment.newInstance("anime")
                 Tab.LIVE -> LiveTvFragment(sports = false)
                 Tab.SPORTS -> LiveTvFragment(sports = true)
+                Tab.SETTINGS -> SettingsFragment()
             }
         }
         supportFragmentManager.beginTransaction()
@@ -152,7 +151,6 @@ class BirchActivity : FragmentActivity() {
                 }
             }
         }
-        // Menu / search key opens search
         if (keyCode == KeyEvent.KEYCODE_SEARCH || keyCode == KeyEvent.KEYCODE_MENU) {
             openSearch()
             return true
