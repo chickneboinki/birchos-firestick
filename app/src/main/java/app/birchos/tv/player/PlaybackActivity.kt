@@ -4,12 +4,16 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -17,10 +21,10 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -29,9 +33,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import app.birchos.tv.EndpointPolicy
-import app.birchos.tv.R
 import app.birchos.tv.data.ContentType
 import app.birchos.tv.data.NativeVodStream
 import app.birchos.tv.data.ProgressEntry
@@ -40,16 +44,16 @@ import app.birchos.tv.data.VodApi
 import app.birchos.tv.data.WatchProgress
 
 /**
- * Firestick-safe player.
- * - No MediaSession (crashes on some Fire OS builds without a service).
- * - Player kept alive across onStop; released only in onDestroy.
- * - Stock PlayerView controller for reliability.
+ * Firestick-safe player — layout built in code (no XML inflate).
+ * MediaSession removed. Player released only in onDestroy.
  */
 @UnstableApi
 class PlaybackActivity : Activity() {
     private var player: ExoPlayer? = null
+    private lateinit var root: FrameLayout
     private lateinit var playerView: PlayerView
     private lateinit var status: TextView
+    private lateinit var sourceChips: LinearLayout
     private var vodWebView: WebView? = null
     private val main = Handler(Looper.getMainLooper())
     private var vodId: String? = null
@@ -66,14 +70,8 @@ class PlaybackActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
-            setContentView(R.layout.activity_playback)
-            window.decorView.setBackgroundColor(Color.BLACK)
-            playerView = findViewById(R.id.player_view)
-            status = findViewById(R.id.playback_status)
-            status.setBackgroundColor(0xCC000000.toInt())
-            status.setTextColor(Color.WHITE)
-            status.text = resources.getString(R.string.loading)
-            status.visibility = View.VISIBLE
+            buildUi()
+            setContentView(root)
 
             val liveChannelId = intent.getStringExtra(EXTRA_LIVE_CHANNEL_ID)
             vodId = intent.getStringExtra(EXTRA_VOD_ID)
@@ -81,11 +79,10 @@ class PlaybackActivity : Activity() {
             titleText = intent.getStringExtra(EXTRA_TITLE) ?: ""
             poster = intent.getStringExtra(EXTRA_POSTER)
 
-            Log.i(TAG, "onCreate live=$liveChannelId vod=$vodId type=$vodTypeName title=$titleText")
+            Log.i(TAG, "onCreate live=$liveChannelId vod=$vodId type=$vodTypeName")
 
             if (liveChannelId.isNullOrBlank() && vodId.isNullOrBlank()) {
                 status.text = "Nothing to play"
-                Toast.makeText(this, "No stream id", Toast.LENGTH_LONG).show()
                 return
             }
 
@@ -94,9 +91,8 @@ class PlaybackActivity : Activity() {
                     !liveChannelId.isNullOrBlank() -> playLive(liveChannelId, titleText)
                     !vodId.isNullOrBlank() && !vodTypeName.isNullOrBlank() -> {
                         val type = runCatching { ContentType.valueOf(vodTypeName) }.getOrNull()
-                        if (type == null) {
-                            runOnUiThread { status.text = "Unsupported title type" }
-                        } else {
+                        if (type == null) runOnUiThread { status.text = "Unsupported title type" }
+                        else {
                             vodType = type
                             playVod(vodId!!, type, titleText)
                         }
@@ -106,20 +102,75 @@ class PlaybackActivity : Activity() {
             }
         } catch (t: Throwable) {
             Log.e(TAG, "onCreate failed", t)
-            Toast.makeText(this, "Player failed to open: ${t.message}", Toast.LENGTH_LONG).show()
-            // Stay on this black screen with message — do not finish() so user sees the error
-            try {
-                setContentView(TextView(this).apply {
-                    text = "Player error:\n${t.message}\n\nPress Back."
-                    setTextColor(Color.WHITE)
-                    setBackgroundColor(Color.BLACK)
-                    setPadding(48, 48, 48, 48)
-                    textSize = 16f
-                })
-            } catch (_: Throwable) {
+            val msg = TextView(this).apply {
+                text = "Player error:\n${t.message}\n\nPress Back."
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.BLACK)
+                setPadding(dp(24), dp(24), dp(24), dp(24))
+                textSize = 16f
             }
+            setContentView(msg)
+            Toast.makeText(this, "Player failed: ${t.message}", Toast.LENGTH_LONG).show()
         }
     }
+
+    private fun buildUi() {
+        root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        playerView = PlayerView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            useController = true
+            controllerShowTimeoutMs = 5000
+            setControllerAutoShow(true)
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            setBackgroundColor(Color.BLACK)
+        }
+        root.addView(playerView)
+
+        // WebView created lazily in startEmbed — avoids inflate issues on some Fire OS builds
+
+        status = TextView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xCC000000.toInt())
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            textSize = 16f
+            text = "Loading…"
+            visibility = View.VISIBLE
+        }
+        root.addView(status)
+
+        sourceChips = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply {
+                topMargin = dp(28)
+                marginEnd = dp(28)
+                marginStart = dp(28)
+            }
+        }
+        root.addView(sourceChips)
+    }
+
+    private fun dp(v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     private fun playLive(channelId: String, title: String) {
         runCatching { Session.tvApi.stream(channelId) }
@@ -144,20 +195,20 @@ class PlaybackActivity : Activity() {
     }
 
     private fun bindSourceChips() {
-        val row = findViewById<LinearLayout>(R.id.source_chips) ?: return
-        row.removeAllViews()
+        sourceChips.removeAllViews()
         nativeStreams.take(4).forEachIndexed { index, stream ->
             val pill = TextView(this).apply {
                 text = stream.label.ifBlank { "Source ${index + 1}" }
-                setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-                textSize = 11f
-                setPadding(18, 10, 18, 10)
-                background = ContextCompat.getDrawable(context, R.drawable.player_pill)
+                setTextColor(Color.WHITE)
+                textSize = 12f
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                setBackgroundColor(0xAA1A1A1A.toInt())
+                typeface = Typeface.DEFAULT_BOLD
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
-                if (index > 0) lp.marginStart = 8
+                if (index > 0) lp.marginStart = dp(8)
                 layoutParams = lp
                 isFocusable = true
                 isClickable = true
@@ -166,7 +217,7 @@ class PlaybackActivity : Activity() {
                     startNextNative(titleText)
                 }
             }
-            row.addView(pill)
+            sourceChips.addView(pill)
         }
     }
 
@@ -198,9 +249,19 @@ class PlaybackActivity : Activity() {
     private fun startEmbed(url: String, title: String) {
         if (isFinishing) return
         playerView.visibility = View.GONE
-        val web = findViewById<WebView>(R.id.vod_webview)
-        vodWebView = web
-        web.setBackgroundColor(Color.BLACK)
+
+        var web = vodWebView
+        if (web == null) {
+            web = WebView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(Color.BLACK)
+            }
+            root.addView(web, 1) // under status/chips
+            vodWebView = web
+        }
         web.visibility = View.VISIBLE
         web.settings.apply {
             javaScriptEnabled = true
@@ -208,7 +269,8 @@ class PlaybackActivity : Activity() {
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = WebSettings.LOAD_DEFAULT
-            userAgentString = "Mozilla/5.0 (Linux; Android 11; Fire TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.120 Safari/537.36"
+            userAgentString =
+                "Mozilla/5.0 (Linux; Android 11; Fire TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.120 Safari/537.36"
         }
         web.webChromeClient = WebChromeClient()
         var failedLoad = false
@@ -220,7 +282,10 @@ class PlaybackActivity : Activity() {
             override fun onPageFinished(view: WebView, loadedUrl: String) {
                 if (!failedLoad) {
                     status.text = "Fallback ready. OK = play · Menu = source"
-                    view.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.play().catch(function(){});});", null)
+                    view.evaluateJavascript(
+                        "document.querySelectorAll('video').forEach(function(v){v.play().catch(function(){});});",
+                        null
+                    )
                 }
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -250,7 +315,6 @@ class PlaybackActivity : Activity() {
         vodWebView?.stopLoading()
         vodWebView?.visibility = View.GONE
         if (isFinishing) return
-        findViewById<WebView>(R.id.vod_webview).visibility = View.GONE
         playerView.visibility = View.VISIBLE
         released = false
 
@@ -265,8 +329,6 @@ class PlaybackActivity : Activity() {
                 .build()
             player = exo
             playerView.player = exo
-            playerView.setControllerShowTimeoutMs(5000)
-            playerView.setControllerAutoShow(true)
 
             exo.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
@@ -361,7 +423,7 @@ class PlaybackActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val web = vodWebView
-        if (web != null && event.action == KeyEvent.ACTION_DOWN) {
+        if (web != null && web.visibility == View.VISIBLE && event.action == KeyEvent.ACTION_DOWN) {
             if (event.keyCode == KeyEvent.KEYCODE_MENU) {
                 AlertDialog.Builder(this).setTitle("Choose fallback source")
                     .setItems(arrayOf("AutoEmbed", "VidLink")) { _, which ->
@@ -404,7 +466,6 @@ class PlaybackActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
 
-    /** Pause only — never tear down the player here (was finishing users back to home). */
     override fun onStop() {
         vodWebView?.evaluateJavascript(
             "document.querySelectorAll('video').forEach(function(v){v.pause();});",
