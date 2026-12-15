@@ -1,6 +1,6 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
-val serviceUrl = providers.environmentVariable("BIRCHOS_BASE_URL").orElse("").get()
-require(serviceUrl.isEmpty() || Regex("https://[A-Za-z0-9.-]+(?::[0-9]+)?/?").matches(serviceUrl)) { "BIRCHOS_BASE_URL must be an HTTPS origin without a path" }
+val serviceUrl = providers.environmentVariable("BIRCHOS_BASE_URL").getOrElse("").ifBlank { "https://birchostvv.lovable.app" }
+require(Regex("https://[A-Za-z0-9.-]+(?::[0-9]+)?/?").matches(serviceUrl)) { "BIRCHOS_BASE_URL must be an HTTPS origin without a path" }
 android {
     namespace = "app.birchos.tv"
     compileSdk = 35
@@ -8,8 +8,8 @@ android {
         applicationId = "app.birchos.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         buildConfigField("String", "BASE_URL", "\"${serviceUrl.trimEnd('/')}\"")
     }
     buildFeatures { buildConfig = true }
