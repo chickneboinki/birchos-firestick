@@ -11,7 +11,6 @@ data class SubtitlePrefs(
     val offset: Float = 0f
 )
 
-/** Local mirror of website preferences relevant to Firestick playback. */
 data class AppPrefs(
     val autoStart: Boolean = true,
     val autoCheckUpdates: Boolean = true,
@@ -23,7 +22,12 @@ data class AppPrefs(
     val defaultPlayer: String = "framextv",
     val animeAudio: String = "sub",
     val animeServer: String = "megaplay",
-    val accent: String = "gold"
+    val accent: String = "gold",
+    val skipIntro: Boolean = true,
+    val skipOutro: Boolean = true,
+    val autoNextEpisode: Boolean = true,
+    val introSkipSeconds: Int = 90,
+    val outroSkipSeconds: Int = 90
 )
 
 object AppPreferences {
@@ -46,7 +50,6 @@ object AppPreferences {
     )
 
     val SUBTITLE_LANGS = LANGUAGES.filter { it.first != "original" }
-
     val SUBTITLE_SIZES = listOf("small" to "Small", "medium" to "Medium", "large" to "Large", "xlarge" to "Extra large")
     val SUBTITLE_COLORS = listOf("white" to "White", "yellow" to "Yellow", "cyan" to "Cyan", "green" to "Green")
     val SUBTITLE_POSITIONS = listOf("bottom" to "Bottom", "middle" to "Middle", "top" to "Top")
@@ -81,7 +84,12 @@ object AppPreferences {
             defaultPlayer = p.getString("defaultPlayer", "framextv") ?: "framextv",
             animeAudio = p.getString("animeAudio", "sub") ?: "sub",
             animeServer = p.getString("animeServer", "megaplay") ?: "megaplay",
-            accent = p.getString("accent", "gold") ?: "gold"
+            accent = p.getString("accent", "gold") ?: "gold",
+            skipIntro = p.getBoolean("skipIntro", true),
+            skipOutro = p.getBoolean("skipOutro", true),
+            autoNextEpisode = p.getBoolean("autoNextEpisode", true),
+            introSkipSeconds = p.getInt("introSkipSeconds", 90),
+            outroSkipSeconds = p.getInt("outroSkipSeconds", 90)
         )
     }
 
@@ -103,6 +111,11 @@ object AppPreferences {
             .putString("animeAudio", prefs.animeAudio)
             .putString("animeServer", prefs.animeServer)
             .putString("accent", prefs.accent)
+            .putBoolean("skipIntro", prefs.skipIntro)
+            .putBoolean("skipOutro", prefs.skipOutro)
+            .putBoolean("autoNextEpisode", prefs.autoNextEpisode)
+            .putInt("introSkipSeconds", prefs.introSkipSeconds)
+            .putInt("outroSkipSeconds", prefs.outroSkipSeconds)
             .apply()
     }
 
