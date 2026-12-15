@@ -7,12 +7,15 @@ import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.leanback.widget.ArrayObjectAdapter
 import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.ItemBridgeAdapter
 import app.birchos.tv.R
+import app.birchos.tv.data.AppPreferences
+import app.birchos.tv.data.AppPrefs
 import app.birchos.tv.data.ContentType
 import app.birchos.tv.data.DetailInfo
 import app.birchos.tv.data.Episode
@@ -25,11 +28,14 @@ class DetailActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var detail: DetailInfo? = null
     private var selectedSeason = 0
+    private var prefs: AppPrefs = AppPrefs()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_detail)
         window.decorView.setBackgroundColor(0xFF0B0F14.toInt())
+        prefs = AppPreferences.load(this)
+
         val id = intent.getStringExtra(EXTRA_ID)
         if (id.isNullOrBlank()) {
             Toast.makeText(this, "Missing title id", Toast.LENGTH_SHORT).show()
@@ -50,6 +56,41 @@ class DetailActivity : Activity() {
                     if (!isFinishing) findViewById<TextView>(R.id.detail_title).text =
                         error.message ?: "Unavailable"
                 } }
+        }
+    }
+
+    private fun bindToggles(series: Boolean) {
+        val row = findViewById<LinearLayout>(R.id.detail_toggle_row)
+        if (!series) {
+            row.visibility = View.GONE
+            return
+        }
+        row.visibility = View.VISIBLE
+        val intro = findViewById<TextView>(R.id.detail_skip_intro)
+        val outro = findViewById<TextView>(R.id.detail_skip_outro)
+        val next = findViewById<TextView>(R.id.detail_auto_next)
+
+        fun paint() {
+            intro.text = "Skip Intro: ${if (prefs.skipIntro) "On" else "Off"}"
+            outro.text = "Skip Outro: ${if (prefs.skipOutro) "On" else "Off"}"
+            next.text = "Next Ep: ${if (prefs.autoNextEpisode) "On" else "Off"}"
+        }
+        paint()
+
+        intro.setOnClickListener {
+            prefs = prefs.copy(skipIntro = !prefs.skipIntro)
+            AppPreferences.save(this, prefs)
+            paint()
+        }
+        outro.setOnClickListener {
+            prefs = prefs.copy(skipOutro = !prefs.skipOutro)
+            AppPreferences.save(this, prefs)
+            paint()
+        }
+        next.setOnClickListener {
+            prefs = prefs.copy(autoNextEpisode = !prefs.autoNextEpisode)
+            AppPreferences.save(this, prefs)
+            paint()
         }
     }
 
@@ -80,6 +121,8 @@ class DetailActivity : Activity() {
             } else false
         }
         watch.requestFocus()
+
+        bindToggles(info.seasons.isNotEmpty())
 
         if (info.seasons.isEmpty()) return
 
@@ -127,7 +170,7 @@ class DetailActivity : Activity() {
     }
 
     private fun bindEpisodeAdapter(grid: HorizontalGridView, episodes: List<Episode>) {
-        val adapter = ArrayObjectAdapter(EpisodePresenter { episode -> watchEpisode(episode) })
+        val adapter = ArrayObjectAdapter(EpisodePresenter { episode -> watchEpisode(episode, episodes) })
         episodes.forEach { adapter.add(it) }
         grid.adapter = ItemBridgeAdapter(adapter)
         if (episodes.isNotEmpty()) grid.post { grid.requestFocus() }
@@ -140,24 +183,37 @@ class DetailActivity : Activity() {
             return
         }
         if (info.seasons.isEmpty()) {
-            // Movie / single-title path
-            launchPlayback(info.id, info.type, info.title, info.poster)
+            launchPlayback(info.id, info.type, info.title, info.poster, null, null)
             return
         }
-        val episode = info.seasons.getOrNull(selectedSeason)?.episodes?.firstOrNull()
-        if (episode != null) {
-            watchEpisode(episode)
-        } else {
-            Toast.makeText(this, "Pick a season / episode first", Toast.LENGTH_SHORT).show()
-        }
+        val episodes = info.seasons.getOrNull(selectedSeason)?.episodes.orEmpty()
+        val episode = episodes.firstOrNull()
+        if (episode != null) watchEpisode(episode, episodes)
+        else Toast.makeText(this, "Pick a season / episode first", Toast.LENGTH_SHORT).show()
     }
 
-    private fun watchEpisode(episode: Episode) {
+    private fun watchEpisode(episode: Episode, episodes: List<Episode>) {
         val info = detail ?: return
-        launchPlayback(episode.id, info.type, "${info.title} · ${episode.title}", info.poster)
+        val idx = episodes.indexOfFirst { it.id == episode.id }
+        val next = episodes.getOrNull(idx + 1)
+        launchPlayback(
+            id = episode.id,
+            type = info.type,
+            title = "${info.title} · ${episode.title}",
+            poster = info.poster,
+            nextId = next?.id,
+            nextTitle = next?.let { "${info.title} · ${it.title}" }
+        )
     }
 
-    private fun launchPlayback(id: String, type: ContentType, title: String, poster: String?) {
+    private fun launchPlayback(
+        id: String,
+        type: ContentType,
+        title: String,
+        poster: String?,
+        nextId: String?,
+        nextTitle: String?
+    ) {
         if (id.isBlank()) {
             Toast.makeText(this, "No stream id for this title", Toast.LENGTH_SHORT).show()
             return
@@ -167,6 +223,10 @@ class DetailActivity : Activity() {
             putExtra(PlaybackActivity.EXTRA_VOD_TYPE, type.name)
             putExtra(PlaybackActivity.EXTRA_TITLE, title)
             putExtra(PlaybackActivity.EXTRA_POSTER, poster)
+            if (!nextId.isNullOrBlank()) {
+                putExtra(PlaybackActivity.EXTRA_NEXT_EPISODE_ID, nextId)
+                putExtra(PlaybackActivity.EXTRA_NEXT_EPISODE_TITLE, nextTitle)
+            }
         })
     }
 

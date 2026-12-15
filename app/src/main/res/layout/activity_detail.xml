@@ -84,7 +84,66 @@
             android:focusable="true"
             android:focusableInTouchMode="true"
             android:clickable="true"
-            android:nextFocusDown="@id/detail_seasons" />
+            android:nextFocusDown="@id/detail_toggle_row" />
+
+        <LinearLayout
+            android:id="@+id/detail_toggle_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="14dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/detail_skip_intro"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/btn_secondary"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingTop="10dp"
+                android:paddingBottom="10dp"
+                android:text="Skip Intro: On"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:clickable="true" />
+
+            <TextView
+                android:id="@+id/detail_skip_outro"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/btn_secondary"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingTop="10dp"
+                android:paddingBottom="10dp"
+                android:text="Skip Outro: On"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:clickable="true" />
+
+            <TextView
+                android:id="@+id/detail_auto_next"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/btn_secondary"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingTop="10dp"
+                android:paddingBottom="10dp"
+                android:text="Next Ep: On"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:clickable="true" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/detail_season_label"
@@ -103,7 +162,7 @@
             android:layout_marginTop="8dp"
             android:visibility="gone"
             android:clipToPadding="false"
-            android:nextFocusUp="@id/detail_watch_now"
+            android:nextFocusUp="@id/detail_toggle_row"
             android:nextFocusDown="@id/detail_episodes" />
 
         <TextView
