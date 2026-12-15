@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +24,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.media3.common.MediaItem
@@ -42,10 +45,12 @@ import app.birchos.tv.data.ProgressEntry
 import app.birchos.tv.data.Session
 import app.birchos.tv.data.VodApi
 import app.birchos.tv.data.WatchProgress
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /**
- * Firestick-safe player — layout built in code (no XML inflate).
- * MediaSession removed. Player released only in onDestroy.
+ * Custom Player 1 — stock Media3 controller OFF.
+ * Netflix-style transparent bottom bar built in code (no exo_ XML override).
  */
 @UnstableApi
 class PlaybackActivity : Activity() {
@@ -53,7 +58,13 @@ class PlaybackActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var playerView: PlayerView
     private lateinit var status: TextView
+    private lateinit var topTitle: TextView
     private lateinit var sourceChips: LinearLayout
+    private lateinit var controls: LinearLayout
+    private lateinit var playPause: TextView
+    private lateinit var timeText: TextView
+    private lateinit var seekBar: SeekBar
+    private lateinit var optRow: LinearLayout
     private var vodWebView: WebView? = null
     private val main = Handler(Looper.getMainLooper())
     private var vodId: String? = null
@@ -61,11 +72,15 @@ class PlaybackActivity : Activity() {
     private var titleText: String = ""
     private var poster: String? = null
     private var progressTicker: Runnable? = null
+    private var uiTicker: Runnable? = null
+    private var hideControls: Runnable? = null
     private var startupTimeout: Runnable? = null
     private var embedFallback = false
     private var nativeStreams: List<NativeVodStream> = emptyList()
     private var nativeIndex = 0
     private var released = false
+    private var playbackSpeed = 1.0f
+    private var controlsVisible = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,8 +93,7 @@ class PlaybackActivity : Activity() {
             val vodTypeName = intent.getStringExtra(EXTRA_VOD_TYPE)
             titleText = intent.getStringExtra(EXTRA_TITLE) ?: ""
             poster = intent.getStringExtra(EXTRA_POSTER)
-
-            Log.i(TAG, "onCreate live=$liveChannelId vod=$vodId type=$vodTypeName")
+            topTitle.text = titleText.ifBlank { "Now Playing" }
 
             if (liveChannelId.isNullOrBlank() && vodId.isNullOrBlank()) {
                 status.text = "Nothing to play"
@@ -102,17 +116,34 @@ class PlaybackActivity : Activity() {
             }
         } catch (t: Throwable) {
             Log.e(TAG, "onCreate failed", t)
-            val msg = TextView(this).apply {
+            setContentView(TextView(this).apply {
                 text = "Player error:\n${t.message}\n\nPress Back."
                 setTextColor(Color.WHITE)
                 setBackgroundColor(Color.BLACK)
                 setPadding(dp(24), dp(24), dp(24), dp(24))
                 textSize = 16f
-            }
-            setContentView(msg)
+            })
             Toast.makeText(this, "Player failed: ${t.message}", Toast.LENGTH_LONG).show()
         }
     }
+
+    private fun pillBg(accent: Boolean = false): GradientDrawable =
+        GradientDrawable().apply {
+            cornerRadius = dp(20).toFloat()
+            setColor(if (accent) 0xE8C15A.toInt() or 0xFF000000.toInt() else 0xAA1A1A1A.toInt())
+        }
+
+    private fun makePill(label: String, accent: Boolean = false): TextView =
+        TextView(this).apply {
+            text = label
+            setTextColor(if (accent) 0xFF0B0F14.toInt() else Color.WHITE)
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = pillBg(accent)
+            isFocusable = true
+            isClickable = true
+        }
 
     private fun buildUi() {
         root = FrameLayout(this).apply {
@@ -121,22 +152,22 @@ class PlaybackActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { toggleControls() }
         }
 
+        // Video surface only — NO stock Media3 controller
         playerView = PlayerView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            useController = true
-            controllerShowTimeoutMs = 5000
-            setControllerAutoShow(true)
+            useController = false
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setBackgroundColor(Color.BLACK)
         }
         root.addView(playerView)
-
-        // WebView created lazily in startEmbed — avoids inflate issues on some Fire OS builds
 
         status = TextView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -149,28 +180,264 @@ class PlaybackActivity : Activity() {
             setPadding(dp(16), dp(12), dp(16), dp(12))
             textSize = 16f
             text = "Loading…"
-            visibility = View.VISIBLE
         }
         root.addView(status)
 
-        sourceChips = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
+        topTitle = TextView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.END
             ).apply {
-                topMargin = dp(28)
-                marginEnd = dp(28)
-                marginStart = dp(28)
+                topMargin = dp(24)
+                marginEnd = dp(24)
+            }
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = pillBg(false)
+            maxWidth = dp(360)
+            maxLines = 1
+        }
+        root.addView(topTitle)
+
+        sourceChips = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply {
+                topMargin = dp(24)
+                marginStart = dp(24)
+                marginEnd = dp(200)
             }
         }
         root.addView(sourceChips)
+
+        // Bottom Netflix-style control stack
+        controls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+            setPadding(dp(28), dp(16), dp(28), dp(20))
+            setBackgroundColor(0x99000000.toInt())
+        }
+
+        seekBar = SeekBar(this).apply {
+            max = 1000
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val exo = player ?: return
+                    val dur = exo.duration
+                    if (dur > 0) exo.seekTo((progress / 1000.0 * dur).toLong())
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) { cancelHide() }
+                override fun onStopTrackingTouch(sb: SeekBar?) { scheduleHide() }
+            })
+        }
+        controls.addView(seekBar)
+
+        val row1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        }
+
+        playPause = makePill("Pause", accent = true).apply {
+            setOnClickListener {
+                val exo = player ?: return@setOnClickListener
+                exo.playWhenReady = !exo.playWhenReady
+                text = if (exo.playWhenReady) "Pause" else "Play"
+                showControls()
+            }
+        }
+        row1.addView(playPause)
+
+        val rew = makePill("-10s").apply {
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.marginStart = dp(8)
+            layoutParams = lp
+            setOnClickListener {
+                player?.let { it.seekTo((it.currentPosition - 10_000).coerceAtLeast(0)) }
+                showControls()
+            }
+        }
+        row1.addView(rew)
+
+        val fwd = makePill("+10s").apply {
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.marginStart = dp(6)
+            layoutParams = lp
+            setOnClickListener {
+                player?.let {
+                    val d = it.duration
+                    val t = it.currentPosition + 10_000
+                    it.seekTo(if (d > 0) t.coerceAtMost(d) else t)
+                }
+                showControls()
+            }
+        }
+        row1.addView(fwd)
+
+        timeText = TextView(this).apply {
+            text = "00:00 / 00:00"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.marginStart = dp(14)
+            layoutParams = lp
+        }
+        row1.addView(timeText)
+        controls.addView(row1)
+
+        optRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+
+        fun addOpt(label: String, onClick: () -> Unit) {
+            val p = makePill(label).apply {
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                if (optRow.childCount > 0) lp.marginStart = dp(8)
+                layoutParams = lp
+                setOnClickListener {
+                    onClick()
+                    showControls()
+                }
+            }
+            optRow.addView(p)
+        }
+
+        addOpt("Servers") { pickServer() }
+        addOpt("Quality") { Toast.makeText(this, "Quality follows selected server", Toast.LENGTH_SHORT).show() }
+        addOpt("Language") { Toast.makeText(this, "Audio track: default", Toast.LENGTH_SHORT).show() }
+        addOpt("Captions") { Toast.makeText(this, "Captions: off (wire from prefs next)", Toast.LENGTH_SHORT).show() }
+        addOpt("Speed") { cycleSpeed() }
+
+        controls.addView(optRow)
+        root.addView(controls)
+
+        playPause.requestFocus()
+    }
+
+    private fun pickServer() {
+        if (nativeStreams.isEmpty()) {
+            Toast.makeText(this, "No alternate servers", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = nativeStreams.mapIndexed { i, s ->
+            val mark = if (i == (nativeIndex - 1).coerceAtLeast(0)) "✓ " else ""
+            mark + s.label.ifBlank { "Source ${i + 1}" }
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Servers")
+            .setItems(labels) { _, which ->
+                nativeIndex = which
+                startNextNative(titleText)
+            }
+            .show()
+    }
+
+    private fun cycleSpeed() {
+        val options = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        val idx = options.indexOfFirst { it == playbackSpeed }.let { if (it < 0) 1 else (it + 1) % options.size }
+        playbackSpeed = options[idx]
+        player?.setPlaybackSpeed(playbackSpeed)
+        Toast.makeText(this, "Speed ${playbackSpeed}x", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showControls() {
+        controls.visibility = View.VISIBLE
+        sourceChips.visibility = View.VISIBLE
+        topTitle.visibility = View.VISIBLE
+        controlsVisible = true
+        scheduleHide()
+    }
+
+    private fun hideControlsBar() {
+        controls.visibility = View.GONE
+        sourceChips.visibility = View.GONE
+        topTitle.visibility = View.GONE
+        controlsVisible = false
+    }
+
+    private fun toggleControls() {
+        if (controlsVisible) hideControlsBar() else showControls()
+    }
+
+    private fun cancelHide() {
+        hideControls?.let { main.removeCallbacks(it) }
+        hideControls = null
+    }
+
+    private fun scheduleHide() {
+        cancelHide()
+        val r = Runnable { hideControlsBar() }
+        hideControls = r
+        main.postDelayed(r, 4500)
     }
 
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun fmt(ms: Long): String {
+        if (ms <= 0) return "00:00"
+        val h = TimeUnit.MILLISECONDS.toHours(ms)
+        val m = TimeUnit.MILLISECONDS.toMinutes(ms) % 60
+        val s = TimeUnit.MILLISECONDS.toSeconds(ms) % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+        else String.format(Locale.US, "%02d:%02d", m, s)
+    }
+
+    private fun startUiTicker() {
+        uiTicker?.let { main.removeCallbacks(it) }
+        val tick = object : Runnable {
+            override fun run() {
+                val exo = player
+                if (exo != null) {
+                    val pos = exo.currentPosition.coerceAtLeast(0)
+                    val dur = exo.duration.coerceAtLeast(0)
+                    timeText.text = "${fmt(pos)} / ${fmt(dur)}"
+                    if (dur > 0 && !seekBar.isPressed) {
+                        seekBar.progress = ((pos * 1000.0) / dur).toInt().coerceIn(0, 1000)
+                    }
+                    playPause.text = if (exo.playWhenReady && exo.isPlaying) "Pause" else "Play"
+                }
+                main.postDelayed(this, 500)
+            }
+        }
+        uiTicker = tick
+        main.post(tick)
+    }
 
     private fun playLive(channelId: String, title: String) {
         runCatching { Session.tvApi.stream(channelId) }
@@ -196,25 +463,18 @@ class PlaybackActivity : Activity() {
 
     private fun bindSourceChips() {
         sourceChips.removeAllViews()
-        nativeStreams.take(4).forEachIndexed { index, stream ->
-            val pill = TextView(this).apply {
-                text = stream.label.ifBlank { "Source ${index + 1}" }
-                setTextColor(Color.WHITE)
-                textSize = 12f
-                setPadding(dp(14), dp(8), dp(14), dp(8))
-                setBackgroundColor(0xAA1A1A1A.toInt())
-                typeface = Typeface.DEFAULT_BOLD
+        nativeStreams.take(5).forEachIndexed { index, stream ->
+            val pill = makePill(stream.label.ifBlank { "Source ${index + 1}" }, accent = index == 0).apply {
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
                 if (index > 0) lp.marginStart = dp(8)
                 layoutParams = lp
-                isFocusable = true
-                isClickable = true
                 setOnClickListener {
                     nativeIndex = index
                     startNextNative(titleText)
+                    showControls()
                 }
             }
             sourceChips.addView(pill)
@@ -249,6 +509,7 @@ class PlaybackActivity : Activity() {
     private fun startEmbed(url: String, title: String) {
         if (isFinishing) return
         playerView.visibility = View.GONE
+        controls.visibility = View.GONE
 
         var web = vodWebView
         if (web == null) {
@@ -259,7 +520,7 @@ class PlaybackActivity : Activity() {
                 )
                 setBackgroundColor(Color.BLACK)
             }
-            root.addView(web, 1) // under status/chips
+            root.addView(web, 1)
             vodWebView = web
         }
         web.visibility = View.VISIBLE
@@ -329,6 +590,7 @@ class PlaybackActivity : Activity() {
                 .build()
             player = exo
             playerView.player = exo
+            exo.setPlaybackSpeed(playbackSpeed)
 
             exo.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
@@ -347,7 +609,9 @@ class PlaybackActivity : Activity() {
                             cancelStartupTimeout()
                             status.visibility = View.GONE
                             startProgressTicker()
-                            playerView.showController()
+                            startUiTicker()
+                            showControls()
+                            playPause.requestFocus()
                         }
                         Player.STATE_ENDED -> {
                             status.visibility = View.VISIBLE
@@ -380,7 +644,6 @@ class PlaybackActivity : Activity() {
             exo.playWhenReady = true
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             playerView.requestFocus()
-            playerView.showController()
         } catch (t: Throwable) {
             Log.e(TAG, "startHls failed", t)
             status.visibility = View.VISIBLE
@@ -422,44 +685,31 @@ class PlaybackActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val web = vodWebView
-        if (web != null && web.visibility == View.VISIBLE && event.action == KeyEvent.ACTION_DOWN) {
-            if (event.keyCode == KeyEvent.KEYCODE_MENU) {
-                AlertDialog.Builder(this).setTitle("Choose fallback source")
-                    .setItems(arrayOf("AutoEmbed", "VidLink")) { _, which ->
-                        val url = EndpointPolicy.embed(vodId ?: return@setItems, vodType == ContentType.MOVIE)
-                        startEmbed(
-                            if (which == 0) url
-                            else url.replace("https://player.autoembed.cc/embed/", "https://vidlink.pro/"),
-                            titleText
-                        )
-                    }.show()
-                return true
-            }
-            if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) status.visibility = View.GONE
+        if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
+                    if (!controlsVisible) {
+                        showControls()
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    player?.let {
+                        it.playWhenReady = !it.playWhenReady
+                        playPause.text = if (it.playWhenReady) "Pause" else "Play"
+                    }
+                    showControls()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> { player?.play(); showControls(); return true }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> { player?.pause(); showControls(); return true }
                 KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_BACK -> {
                     finish()
                     return true
                 }
-            }
-        }
-        val exo = player
-        if (exo != null && event.action == KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                    exo.playWhenReady = !exo.playWhenReady
-                    return true
-                }
-                KeyEvent.KEYCODE_MEDIA_PLAY -> { exo.play(); return true }
-                KeyEvent.KEYCODE_MEDIA_PAUSE -> { exo.pause(); return true }
-                KeyEvent.KEYCODE_MEDIA_STOP -> { finish(); return true }
                 KeyEvent.KEYCODE_MENU -> {
-                    if (nativeStreams.isNotEmpty() && vodId != null) {
-                        if (nativeIndex >= nativeStreams.size) nativeIndex = 0
-                        startNextNative(titleText)
-                        return true
-                    }
+                    pickServer()
+                    return true
                 }
             }
         }
@@ -467,10 +717,6 @@ class PlaybackActivity : Activity() {
     }
 
     override fun onStop() {
-        vodWebView?.evaluateJavascript(
-            "document.querySelectorAll('video').forEach(function(v){v.pause();});",
-            null
-        )
         vodWebView?.onPause()
         player?.pause()
         super.onStop()
@@ -486,6 +732,8 @@ class PlaybackActivity : Activity() {
         cancelStartupTimeout()
         progressTicker?.let { main.removeCallbacks(it) }
         progressTicker = null
+        uiTicker?.let { main.removeCallbacks(it) }
+        uiTicker = null
         player?.let {
             persistProgress(it.currentPosition.coerceAtLeast(0), it.duration.coerceAtLeast(0))
             playerView.player = null
@@ -497,6 +745,7 @@ class PlaybackActivity : Activity() {
     private fun releaseAll() {
         if (released) return
         released = true
+        cancelHide()
         releasePlayerOnly()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }

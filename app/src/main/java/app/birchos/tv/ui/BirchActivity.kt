@@ -25,6 +25,7 @@ class BirchActivity : FragmentActivity() {
     private val tabsAdapter = ArrayObjectAdapter(TabPresenter())
     private var currentTab = Tab.HOME
     private val fragments = mutableMapOf<Tab, androidx.fragment.app.Fragment>()
+    private var activeSearchQuery: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,7 +50,14 @@ class BirchActivity : FragmentActivity() {
                 position: Int,
                 subposition: Int
             ) {
-                if (position in Tab.values().indices) selectTab(Tab.values()[position], refreshAdapter = true)
+                if (position in Tab.values().indices) {
+                    val tab = Tab.values()[position]
+                    // Re-selecting Home (or any catalog tab) clears stuck search results
+                    if (activeSearchQuery.isNotEmpty() && tab in listOf(Tab.HOME, Tab.MOVIES, Tab.TV, Tab.ANIME)) {
+                        clearSearch(keepTab = true)
+                    }
+                    selectTab(tab, refreshAdapter = true)
+                }
             }
         })
         tabBar.setOnKeyInterceptListener { event ->
@@ -74,6 +82,7 @@ class BirchActivity : FragmentActivity() {
             searchBtn.setTextColor(
                 ContextCompat.getColor(this, if (focused) R.color.accent else R.color.text_primary)
             )
+            searchBtn.text = if (activeSearchQuery.isNotEmpty() && !focused) "Search · clear" else "Search"
         }
         searchBtn.setOnClickListener { openSearch() }
         searchBtn.setOnKeyListener { _, keyCode, event ->
@@ -94,7 +103,10 @@ class BirchActivity : FragmentActivity() {
         }
 
         findViewById<TextView>(R.id.search_go).setOnClickListener { runSearch() }
-        findViewById<TextView>(R.id.search_cancel).setOnClickListener { closeSearch() }
+        findViewById<TextView>(R.id.search_cancel).setOnClickListener {
+            closeSearch()
+            if (activeSearchQuery.isNotEmpty()) clearSearch()
+        }
         searchInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 runSearch()
@@ -120,7 +132,8 @@ class BirchActivity : FragmentActivity() {
 
     private fun openSearch() {
         searchPanel.visibility = View.VISIBLE
-        searchInput.setText("")
+        searchInput.setText(activeSearchQuery)
+        searchInput.setSelection(searchInput.text?.length ?: 0)
         searchInput.requestFocus()
     }
 
@@ -129,14 +142,26 @@ class BirchActivity : FragmentActivity() {
         searchBtn.requestFocus()
     }
 
+    private fun clearSearch(keepTab: Boolean = false) {
+        activeSearchQuery = ""
+        searchBtn.text = "Search"
+        val tabs = listOf(Tab.HOME, Tab.MOVIES, Tab.TV, Tab.ANIME)
+        tabs.forEach { t -> (fragments[t] as? CatalogFragment)?.applySearch("") }
+        if (!keepTab && currentTab !in tabs) {
+            selectTab(Tab.HOME, refreshAdapter = true)
+            tabBar.setSelectedPosition(0)
+        }
+    }
+
     private fun runSearch() {
         val q = searchInput.text?.toString()?.trim().orEmpty()
         closeSearch()
         if (q.isEmpty()) {
-            (fragments[currentTab] as? CatalogFragment)?.applySearch("")
+            clearSearch()
             return
         }
-        // Always search inside BirchOS catalog — never hand off to system / Downloader
+        activeSearchQuery = q
+        searchBtn.text = "Search · clear"
         if (currentTab !in listOf(Tab.HOME, Tab.MOVIES, Tab.TV, Tab.ANIME)) {
             selectTab(Tab.HOME, refreshAdapter = true)
             tabBar.setSelectedPosition(0)
@@ -193,6 +218,12 @@ class BirchActivity : FragmentActivity() {
                 return true
             }
         }
+        // Back while search results are showing → restore normal catalog
+        if (keyCode == KeyEvent.KEYCODE_BACK && activeSearchQuery.isNotEmpty()) {
+            clearSearch()
+            focusTabBar()
+            return true
+        }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
             val focused = currentFocus
             if (focused != null && focused.id != R.id.tab_bar && !isDescendantOfTabBar(focused) && focused !== searchBtn) {
@@ -205,7 +236,6 @@ class BirchActivity : FragmentActivity() {
                 }
             }
         }
-        // Stay inside BirchOS — never forward Search to system / Downloader
         if (keyCode == KeyEvent.KEYCODE_SEARCH || keyCode == KeyEvent.KEYCODE_MENU) {
             openSearch()
             return true
