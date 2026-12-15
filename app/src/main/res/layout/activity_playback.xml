@@ -5,16 +5,17 @@
     android:layout_height="match_parent"
     android:background="@android:color/black">
 
+    <!-- Stock Media3 controller — reliable on Fire OS. Custom bar can return later. -->
     <androidx.media3.ui.PlayerView
         android:id="@+id/player_view"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        app:controller_layout_id="@layout/exo_player_control_view"
-        app:show_timeout="4500"
-        app:hide_on_touch="true"
         app:use_controller="true"
+        app:show_timeout="5000"
+        app:hide_on_touch="true"
         app:resize_mode="fit"
-        app:surface_type="surface_view" />
+        app:surface_type="texture_view"
+        app:auto_show="true" />
 
     <WebView
         android:id="@+id/vod_webview"
@@ -27,9 +28,9 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:textColor="@color/text_primary"
+        android:textColor="#FFFFFF"
         android:textSize="16sp"
-        android:background="#AA000000"
+        android:background="#CC000000"
         android:padding="16dp" />
 
     <LinearLayout

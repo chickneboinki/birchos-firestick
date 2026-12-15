@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -18,6 +19,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -27,7 +29,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerView
 import app.birchos.tv.EndpointPolicy
 import app.birchos.tv.R
@@ -38,10 +39,15 @@ import app.birchos.tv.data.Session
 import app.birchos.tv.data.VodApi
 import app.birchos.tv.data.WatchProgress
 
+/**
+ * Firestick-safe player.
+ * - No MediaSession (crashes on some Fire OS builds without a service).
+ * - Player kept alive across onStop; released only in onDestroy.
+ * - Stock PlayerView controller for reliability.
+ */
 @UnstableApi
 class PlaybackActivity : Activity() {
     private var player: ExoPlayer? = null
-    private var session: MediaSession? = null
     private lateinit var playerView: PlayerView
     private lateinit var status: TextView
     private var vodWebView: WebView? = null
@@ -55,36 +61,62 @@ class PlaybackActivity : Activity() {
     private var embedFallback = false
     private var nativeStreams: List<NativeVodStream> = emptyList()
     private var nativeIndex = 0
+    private var released = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_playback)
-        window.decorView.setBackgroundColor(Color.BLACK)
-        playerView = findViewById(R.id.player_view)
-        status = findViewById(R.id.playback_status)
-        status.setBackgroundColor(0xCC000000.toInt())
-        status.setTextColor(Color.WHITE)
-        status.text = resources.getString(R.string.loading)
-        status.visibility = View.VISIBLE
+        try {
+            setContentView(R.layout.activity_playback)
+            window.decorView.setBackgroundColor(Color.BLACK)
+            playerView = findViewById(R.id.player_view)
+            status = findViewById(R.id.playback_status)
+            status.setBackgroundColor(0xCC000000.toInt())
+            status.setTextColor(Color.WHITE)
+            status.text = resources.getString(R.string.loading)
+            status.visibility = View.VISIBLE
 
-        val liveChannelId = intent.getStringExtra(EXTRA_LIVE_CHANNEL_ID)
-        vodId = intent.getStringExtra(EXTRA_VOD_ID)
-        val vodTypeName = intent.getStringExtra(EXTRA_VOD_TYPE)
-        titleText = intent.getStringExtra(EXTRA_TITLE) ?: ""
-        poster = intent.getStringExtra(EXTRA_POSTER)
+            val liveChannelId = intent.getStringExtra(EXTRA_LIVE_CHANNEL_ID)
+            vodId = intent.getStringExtra(EXTRA_VOD_ID)
+            val vodTypeName = intent.getStringExtra(EXTRA_VOD_TYPE)
+            titleText = intent.getStringExtra(EXTRA_TITLE) ?: ""
+            poster = intent.getStringExtra(EXTRA_POSTER)
 
-        Session.worker.execute {
-            when {
-                liveChannelId != null -> playLive(liveChannelId, titleText)
-                vodId != null && vodTypeName != null -> {
-                    val type = runCatching { ContentType.valueOf(vodTypeName) }.getOrNull()
-                    if (type == null) runOnUiThread { status.text = "Unsupported title type" }
-                    else {
-                        vodType = type
-                        playVod(vodId!!, type, titleText)
+            Log.i(TAG, "onCreate live=$liveChannelId vod=$vodId type=$vodTypeName title=$titleText")
+
+            if (liveChannelId.isNullOrBlank() && vodId.isNullOrBlank()) {
+                status.text = "Nothing to play"
+                Toast.makeText(this, "No stream id", Toast.LENGTH_LONG).show()
+                return
+            }
+
+            Session.worker.execute {
+                when {
+                    !liveChannelId.isNullOrBlank() -> playLive(liveChannelId, titleText)
+                    !vodId.isNullOrBlank() && !vodTypeName.isNullOrBlank() -> {
+                        val type = runCatching { ContentType.valueOf(vodTypeName) }.getOrNull()
+                        if (type == null) {
+                            runOnUiThread { status.text = "Unsupported title type" }
+                        } else {
+                            vodType = type
+                            playVod(vodId!!, type, titleText)
+                        }
                     }
+                    else -> runOnUiThread { status.text = "Nothing to play" }
                 }
-                else -> runOnUiThread { status.text = "Nothing to play" }
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "onCreate failed", t)
+            Toast.makeText(this, "Player failed to open: ${t.message}", Toast.LENGTH_LONG).show()
+            // Stay on this black screen with message — do not finish() so user sees the error
+            try {
+                setContentView(TextView(this).apply {
+                    text = "Player error:\n${t.message}\n\nPress Back."
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.BLACK)
+                    setPadding(48, 48, 48, 48)
+                    textSize = 16f
+                })
+            } catch (_: Throwable) {
             }
         }
     }
@@ -93,19 +125,21 @@ class PlaybackActivity : Activity() {
         runCatching { Session.tvApi.stream(channelId) }
             .onSuccess { stream -> runOnUiThread { startHls(stream.url, stream.headers, title) } }
             .onFailure { error -> runOnUiThread { status.text = error.message ?: "Stream unavailable" } }
-        runCatching { Session.tvApi.schedule(channelId) }.onSuccess { text ->
-            runOnUiThread { if (player?.isPlaying == true) status.text = "$title\n$text" }
-        }
     }
 
     private fun playVod(id: String, type: ContentType, title: String) {
-        runOnUiThread { status.text = "Loading Custom Player 1…" }
-        val streams = VodApi.resolve(id, type == ContentType.MOVIE)
+        runOnUiThread { status.text = "Loading…" }
+        val streams = runCatching { VodApi.resolve(id, type == ContentType.MOVIE) }.getOrElse {
+            Log.e(TAG, "VodApi.resolve failed", it)
+            emptyList()
+        }
         runOnUiThread {
+            if (isFinishing) return@runOnUiThread
             nativeStreams = streams
             nativeIndex = 0
             bindSourceChips()
-            startNextNative(title)
+            if (streams.isEmpty()) openFallback(title)
+            else startNextNative(title)
         }
     }
 
@@ -149,17 +183,20 @@ class PlaybackActivity : Activity() {
 
     private fun openFallback(title: String) {
         cancelStartupTimeout()
-        release()
+        releasePlayerOnly()
         embedFallback = true
-        val id = vodId ?: return
+        val id = vodId ?: run {
+            status.text = "No sources. Press Back."
+            return
+        }
         runCatching { EndpointPolicy.embed(id, vodType == ContentType.MOVIE) }
             .onSuccess { startEmbed(it, title) }
-            .onFailure { status.text = "Title unavailable. Press Back to return." }
+            .onFailure { status.text = "Title unavailable. Press Back." }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun startEmbed(url: String, title: String) {
-        if (isFinishing || isDestroyed) return
+        if (isFinishing) return
         playerView.visibility = View.GONE
         val web = findViewById<WebView>(R.id.vod_webview)
         vodWebView = web
@@ -169,11 +206,7 @@ class PlaybackActivity : Activity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
-            allowFileAccess = false
-            allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            javaScriptCanOpenWindowsAutomatically = false
-            setSupportMultipleWindows(false)
             cacheMode = WebSettings.LOAD_DEFAULT
             userAgentString = "Mozilla/5.0 (Linux; Android 11; Fire TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.120 Safari/537.36"
         }
@@ -186,7 +219,7 @@ class PlaybackActivity : Activity() {
             }
             override fun onPageFinished(view: WebView, loadedUrl: String) {
                 if (!failedLoad) {
-                    status.text = "Fallback loaded. Press OK to play. Menu: choose source."
+                    status.text = "Fallback ready. OK = play · Menu = source"
                     view.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.play().catch(function(){});});", null)
                 }
             }
@@ -194,85 +227,104 @@ class PlaybackActivity : Activity() {
                 if (request.isForMainFrame) {
                     failedLoad = true
                     status.visibility = View.VISIBLE
-                    status.text = "$title could not load.\nPress Back and try another title."
+                    status.text = "$title could not load. Press Back."
                 }
             }
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        status.text = "Loading fallback… Menu: choose source."
+        status.text = "Loading fallback…"
         status.visibility = View.VISIBLE
         web.loadUrl(url)
         web.requestFocus()
     }
 
-    private fun startHls(url: String, headers: Map<String, String>, title: String, mimeType: String = MimeTypes.APPLICATION_M3U8) {
+    private fun startHls(
+        url: String,
+        headers: Map<String, String>,
+        title: String,
+        mimeType: String = MimeTypes.APPLICATION_M3U8
+    ) {
         cancelStartupTimeout()
-        release()
+        releasePlayerOnly()
         embedFallback = false
         vodWebView?.stopLoading()
         vodWebView?.visibility = View.GONE
-        vodWebView = null
-        if (isFinishing || isDestroyed) return
+        if (isFinishing) return
         findViewById<WebView>(R.id.vod_webview).visibility = View.GONE
         playerView.visibility = View.VISIBLE
-        val http = DefaultHttpDataSource.Factory()
-            .setDefaultRequestProperties(headers)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(10_000)
-            .setReadTimeoutMs(12_000)
-        val exo = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build()
-        player = exo
-        session = MediaSession.Builder(this, exo).build()
-        playerView.player = exo
-        playerView.setControllerShowTimeoutMs(4500)
-        playerView.setControllerHideOnTouch(true)
-        exo.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                status.visibility = View.VISIBLE
-                if (vodId != null && !embedFallback) startNextNative(title)
-                else status.text = "This feed cannot play (${error.errorCodeName})"
-            }
-            override fun onPlaybackStateChanged(state: Int) {
-                when (state) {
-                    Player.STATE_BUFFERING -> {
-                        status.visibility = View.VISIBLE
-                        status.text = "Buffering…"
-                    }
-                    Player.STATE_READY -> {
-                        cancelStartupTimeout()
-                        status.visibility = View.GONE
-                        startProgressTicker()
-                        playerView.showController()
-                    }
-                    Player.STATE_ENDED -> {
-                        status.visibility = View.VISIBLE
-                        status.text = "Stream ended"
-                        persistProgress(exo.duration.coerceAtLeast(0), exo.duration.coerceAtLeast(0))
-                    }
-                    else -> {
-                        status.visibility = View.VISIBLE
-                        status.text = "Connecting…"
+        released = false
+
+        try {
+            val http = DefaultHttpDataSource.Factory()
+                .setDefaultRequestProperties(headers)
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(12_000)
+                .setReadTimeoutMs(15_000)
+            val exo = ExoPlayer.Builder(this)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+                .build()
+            player = exo
+            playerView.player = exo
+            playerView.setControllerShowTimeoutMs(5000)
+            playerView.setControllerAutoShow(true)
+
+            exo.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    Log.w(TAG, "playback error ${error.errorCodeName}", error)
+                    status.visibility = View.VISIBLE
+                    if (vodId != null && !embedFallback) startNextNative(title)
+                    else status.text = "Cannot play (${error.errorCodeName})"
+                }
+                override fun onPlaybackStateChanged(state: Int) {
+                    when (state) {
+                        Player.STATE_BUFFERING -> {
+                            status.visibility = View.VISIBLE
+                            status.text = "Buffering…"
+                        }
+                        Player.STATE_READY -> {
+                            cancelStartupTimeout()
+                            status.visibility = View.GONE
+                            startProgressTicker()
+                            playerView.showController()
+                        }
+                        Player.STATE_ENDED -> {
+                            status.visibility = View.VISIBLE
+                            status.text = "Stream ended"
+                            persistProgress(exo.duration.coerceAtLeast(0), exo.duration.coerceAtLeast(0))
+                        }
+                        else -> {
+                            status.visibility = View.VISIBLE
+                            status.text = "Connecting…"
+                        }
                     }
                 }
+            })
+
+            exo.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(mimeType).build())
+            val saved = WatchProgress.load(this).firstOrNull { it.id == vodId && it.type == vodType }
+            if (saved != null && saved.positionMs > 5_000 && saved.durationMs > 0 &&
+                saved.positionMs < saved.durationMs - 10_000
+            ) {
+                exo.seekTo(saved.positionMs)
             }
-        })
-        exo.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(mimeType).build())
-        val saved = WatchProgress.load(this).firstOrNull { it.id == vodId && it.type == vodType }
-        if (saved != null && saved.positionMs > 5_000 && saved.durationMs > 0 &&
-            saved.positionMs < saved.durationMs - 10_000
-        ) {
-            exo.seekTo(saved.positionMs)
+            val timeout = Runnable {
+                if (vodId != null && player === exo && exo.playbackState != Player.STATE_READY) {
+                    startNextNative(title)
+                }
+            }
+            startupTimeout = timeout
+            main.postDelayed(timeout, 20_000)
+            exo.prepare()
+            exo.playWhenReady = true
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            playerView.requestFocus()
+            playerView.showController()
+        } catch (t: Throwable) {
+            Log.e(TAG, "startHls failed", t)
+            status.visibility = View.VISIBLE
+            status.text = "Player error: ${t.message}"
+            if (vodId != null) openFallback(title)
         }
-        val timeout = Runnable {
-            if (vodId != null && player === exo && exo.playbackState != Player.STATE_READY) startNextNative(title)
-        }
-        startupTimeout = timeout
-        main.postDelayed(timeout, 18_000)
-        exo.prepare()
-        exo.playWhenReady = true
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        playerView.requestFocus()
-        playerView.showController()
     }
 
     private fun startProgressTicker() {
@@ -314,31 +366,29 @@ class PlaybackActivity : Activity() {
                 AlertDialog.Builder(this).setTitle("Choose fallback source")
                     .setItems(arrayOf("AutoEmbed", "VidLink")) { _, which ->
                         val url = EndpointPolicy.embed(vodId ?: return@setItems, vodType == ContentType.MOVIE)
-                        startEmbed(if (which == 0) url else url.replace("https://player.autoembed.cc/embed/", "https://vidlink.pro/"), titleText)
+                        startEmbed(
+                            if (which == 0) url
+                            else url.replace("https://player.autoembed.cc/embed/", "https://vidlink.pro/"),
+                            titleText
+                        )
                     }.show()
                 return true
             }
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) status.visibility = View.GONE
-            val action = when (event.keyCode) {
-                KeyEvent.KEYCODE_MEDIA_PLAY -> "v.play()"
-                KeyEvent.KEYCODE_MEDIA_PAUSE -> "v.pause()"
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "v.paused?v.play():v.pause()"
-                KeyEvent.KEYCODE_MEDIA_STOP -> { finish(); return true }
-                KeyEvent.KEYCODE_BACK -> { finish(); return true }
-                else -> null
-            }
-            if (action != null) {
-                web.evaluateJavascript(
-                    "(function(){document.querySelectorAll('video').forEach(function(v){$action;});})();",
-                    null
-                )
-                return true
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_BACK -> {
+                    finish()
+                    return true
+                }
             }
         }
         val exo = player
         if (exo != null && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { exo.playWhenReady = !exo.playWhenReady; return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    exo.playWhenReady = !exo.playWhenReady
+                    return true
+                }
                 KeyEvent.KEYCODE_MEDIA_PLAY -> { exo.play(); return true }
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> { exo.pause(); return true }
                 KeyEvent.KEYCODE_MEDIA_STOP -> { finish(); return true }
@@ -354,40 +404,51 @@ class PlaybackActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun release() {
-        cancelStartupTimeout()
-        progressTicker?.let { main.removeCallbacks(it) }
-        progressTicker = null
-        player?.let { persistProgress(it.currentPosition.coerceAtLeast(0), it.duration.coerceAtLeast(0)) }
-        session?.release(); session = null
-        playerView.player = null
-        player?.release(); player = null
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    }
-
-    override fun onStart() {
-        super.onStart()
-        vodWebView?.onResume()
-    }
-
+    /** Pause only — never tear down the player here (was finishing users back to home). */
     override fun onStop() {
         vodWebView?.evaluateJavascript(
             "document.querySelectorAll('video').forEach(function(v){v.pause();});",
             null
         )
         vodWebView?.onPause()
-        release()
+        player?.pause()
         super.onStop()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vodWebView?.onResume()
+        player?.play()
+    }
+
+    private fun releasePlayerOnly() {
+        cancelStartupTimeout()
+        progressTicker?.let { main.removeCallbacks(it) }
+        progressTicker = null
+        player?.let {
+            persistProgress(it.currentPosition.coerceAtLeast(0), it.duration.coerceAtLeast(0))
+            playerView.player = null
+            it.release()
+        }
+        player = null
+    }
+
+    private fun releaseAll() {
+        if (released) return
+        released = true
+        releasePlayerOnly()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     override fun onDestroy() {
         vodWebView?.apply { stopLoading(); loadUrl("about:blank"); destroy() }
         vodWebView = null
-        release()
+        releaseAll()
         super.onDestroy()
     }
 
     companion object {
+        private const val TAG = "BirchPlayback"
         const val EXTRA_LIVE_CHANNEL_ID = "live_channel_id"
         const val EXTRA_VOD_ID = "vod_id"
         const val EXTRA_VOD_TYPE = "vod_type"

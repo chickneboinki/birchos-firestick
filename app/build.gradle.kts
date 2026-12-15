@@ -8,9 +8,11 @@ android {
         applicationId = "app.birchos.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.3.6"
+        versionCode = 10
+        versionName = "0.3.7"
         buildConfigField("String", "BASE_URL", "\"${serviceUrl.trimEnd('/')}\"")
+        buildConfigField("String", "UPDATE_JSON_URL", "\"https://github.com/chickneboinki/birchos-firestick/releases/download/v1.0.0/version.json\"")
+        buildConfigField("String", "APK_DOWNLOAD_URL", "\"https://github.com/chickneboinki/birchos-firestick/releases/download/v1.0.0/BirchOS-Firestick.apk\"")
     }
     signingConfigs {
         create("permanentRelease") {
@@ -40,7 +42,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
-    implementation("androidx.media3:media3-session:1.5.1")
     testImplementation("junit:junit:4.13.2")
 }
 

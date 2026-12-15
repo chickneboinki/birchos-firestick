@@ -14,6 +14,7 @@ import android.util.Log
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import app.birchos.tv.BuildConfig
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -28,8 +29,8 @@ data class AppUpdate(
 )
 
 /**
- * Checks {origin}/api/public/app/version for a newer APK.
- * Downloads over HTTPS and installs via FileProvider (same package, signature permitting).
+ * Auto-updater that does NOT depend on Lovable.
+ * Reads version.json from the fixed GitHub release asset, falls back to GitHub API.
  */
 object UpdateChecker {
     private const val TAG = "BirchUpdate"
@@ -38,9 +39,7 @@ object UpdateChecker {
     private const val KEY_SKIPPED = "skipped_code"
     private val main = Handler(Looper.getMainLooper())
 
-    /** Launch path: respects auto-check pref and 6-hour throttle unless forcePrompt. */
     fun checkOnLaunch(activity: Activity, forcePrompt: Boolean = false) {
-        if (!Session.isConnected) return
         if (!forcePrompt && !AppPreferences.load(activity).autoCheckUpdates) return
         val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val last = prefs.getLong(KEY_LAST_CHECK, 0L)
@@ -50,12 +49,7 @@ object UpdateChecker {
         runCheck(activity, forcePrompt = forcePrompt, silentIfCurrent = true)
     }
 
-    /** Settings "Check for updates" — always runs, always reports result. */
     fun checkNow(activity: Activity) {
-        if (!Session.isConnected) {
-            Toast.makeText(activity, "Connect to BirchOS first", Toast.LENGTH_SHORT).show()
-            return
-        }
         activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
         Toast.makeText(activity, "Checking for updates…", Toast.LENGTH_SHORT).show()
@@ -64,12 +58,14 @@ object UpdateChecker {
 
     private fun runCheck(activity: Activity, forcePrompt: Boolean, silentIfCurrent: Boolean) {
         Session.worker.execute {
-            runCatching { fetchUpdate(Session.origin) }
+            runCatching { fetchUpdate() }
                 .onSuccess { update ->
                     main.post {
                         if (activity.isFinishing) return@post
                         if (update == null) {
-                            if (!silentIfCurrent) Toast.makeText(activity, "Update info unavailable", Toast.LENGTH_LONG).show()
+                            if (!silentIfCurrent) {
+                                Toast.makeText(activity, "Update info unavailable", Toast.LENGTH_LONG).show()
+                            }
                             return@post
                         }
                         if (update.versionCode <= BuildConfig.VERSION_CODE) {
@@ -82,7 +78,8 @@ object UpdateChecker {
                             }
                             return@post
                         }
-                        val skipped = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_SKIPPED, 0)
+                        val skipped = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                            .getInt(KEY_SKIPPED, 0)
                         if (!forcePrompt && !update.force && skipped == update.versionCode) return@post
                         prompt(activity, update)
                     }
@@ -98,20 +95,75 @@ object UpdateChecker {
         }
     }
 
-    fun fetchUpdate(origin: String): AppUpdate? {
-        val json = Http.getJson(origin, "/api/public/app/version")
+    /** Prefer GitHub version.json, then GitHub Releases API. Never Lovable. */
+    fun fetchUpdate(): AppUpdate? {
+        // 1) Fixed release asset written by CI
+        runCatching {
+            val json = getJson(BuildConfig.UPDATE_JSON_URL)
+            parseUpdate(json)
+        }.getOrNull()?.let { return it }
+
+        // 2) GitHub Releases API for tag v1.0.0
+        runCatching {
+            val json = getJson(
+                "https://api.github.com/repos/chickneboinki/birchos-firestick/releases/tags/v1.0.0"
+            )
+            val body = json.optString("body", "")
+            // Look for versionCode=N in release body, else use published asset + BuildConfig bump signal
+            val codeMatch = Regex("versionCode[=:]\\s*(\\d+)", RegexOption.IGNORE_CASE).find(body)
+            val nameMatch = Regex("versionName[=:]\\s*([\\d.]+)", RegexOption.IGNORE_CASE).find(body)
+            val assets = json.optJSONArray("assets") ?: return@runCatching null
+            var apkUrl = BuildConfig.APK_DOWNLOAD_URL
+            for (i in 0 until assets.length()) {
+                val a = assets.optJSONObject(i) ?: continue
+                if (a.optString("name").endsWith(".apk")) {
+                    apkUrl = a.optString("browser_download_url").ifBlank { apkUrl }
+                    break
+                }
+            }
+            val code = codeMatch?.groupValues?.get(1)?.toIntOrNull()
+                ?: json.optInt("id", 0) // weak fallback — prefer version.json
+            if (codeMatch == null) return@runCatching null
+            AppUpdate(
+                versionCode = code,
+                versionName = nameMatch?.groupValues?.get(1) ?: code.toString(),
+                apkUrl = apkUrl,
+                changelog = body.take(400),
+                force = false
+            )
+        }.getOrNull()?.let { return it }
+
+        return null
+    }
+
+    private fun parseUpdate(json: JSONObject): AppUpdate? {
         val code = json.optInt("versionCode", 0)
-        val name = json.optString("versionName", "")
         val apk = json.optString("apkUrl", "").trim()
-        if (code <= 0 || apk.isEmpty()) return null
-        require(apk.startsWith("https://")) { "apkUrl must be https" }
+            .ifBlank { BuildConfig.APK_DOWNLOAD_URL }
+        if (code <= 0 || !apk.startsWith("https://")) return null
         return AppUpdate(
             versionCode = code,
-            versionName = name.ifBlank { code.toString() },
+            versionName = json.optString("versionName", code.toString()),
             apkUrl = apk,
             changelog = json.optString("changelog", ""),
             force = json.optBoolean("force", false)
         )
+    }
+
+    private fun getJson(url: String): JSONObject {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 12_000
+        connection.readTimeout = 15_000
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty("Accept", "application/json")
+        connection.setRequestProperty("User-Agent", "BirchOS-TV/${BuildConfig.VERSION_NAME}")
+        try {
+            check(connection.responseCode in 200..299) { "HTTP ${connection.responseCode}" }
+            val text = connection.inputStream.bufferedReader().use { it.readText() }
+            return JSONObject(text)
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun prompt(activity: Activity, update: AppUpdate) {
@@ -122,7 +174,6 @@ object UpdateChecker {
                 append("\n\n")
                 append(update.changelog.take(400))
             }
-            append("\n\nInstalls over the current app when the signing certificate matches.")
         }
         val builder = AlertDialog.Builder(activity)
             .setTitle("Update available")
@@ -144,13 +195,12 @@ object UpdateChecker {
             if (!activity.packageManager.canRequestPackageInstalls()) {
                 AlertDialog.Builder(activity)
                     .setTitle("Allow installs")
-                    .setMessage("Firestick needs permission to install updates from BirchOS. Open settings, enable it, then check again.")
+                    .setMessage("Enable install permission for BirchOS, then check again.")
                     .setPositiveButton("Open settings") { _, _ ->
                         try {
                             activity.startActivity(
-                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).setData(
-                                    Uri.parse("package:${activity.packageName}")
-                                )
+                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                                    .setData(Uri.parse("package:${activity.packageName}"))
                             )
                         } catch (_: Exception) {
                             activity.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
@@ -174,17 +224,11 @@ object UpdateChecker {
 
         Session.worker.execute {
             runCatching { downloadApk(activity, update.apkUrl) { pct -> main.post { progress.progress = pct } } }
-                .onSuccess { file ->
-                    main.post {
-                        progress.dismiss()
-                        installApk(activity, file)
-                    }
-                }
+                .onSuccess { file -> main.post { progress.dismiss(); installApk(activity, file) } }
                 .onFailure { e ->
                     main.post {
                         progress.dismiss()
                         Toast.makeText(activity, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
-                        Log.e(TAG, "download failed", e)
                     }
                 }
         }
@@ -202,8 +246,7 @@ object UpdateChecker {
         connection.setRequestProperty("Accept", "application/vnd.android.package-archive,*/*")
         connection.setRequestProperty("User-Agent", "BirchOS-TV/${BuildConfig.VERSION_NAME}")
         try {
-            val code = connection.responseCode
-            check(code in 200..299) { "APK unavailable ($code)" }
+            check(connection.responseCode in 200..299) { "APK unavailable (${connection.responseCode})" }
             val total = connection.contentLengthLong.coerceAtLeast(0)
             connection.inputStream.use { input ->
                 FileOutputStream(outFile).use { output ->
@@ -238,7 +281,6 @@ object UpdateChecker {
             activity.startActivity(intent)
         } catch (e: Exception) {
             Toast.makeText(activity, "Install failed: ${e.message}", Toast.LENGTH_LONG).show()
-            Log.e(TAG, "install intent failed", e)
         }
     }
 }

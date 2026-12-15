@@ -72,13 +72,33 @@ jobs:
           assert matches == [expected], "APK does not use the permanent signing certificate"
           print("Permanent release signature verified.")
           PYVERIFY
-      - name: Name installable APK
-        run: cp app/build/outputs/apk/release/app-release.apk BirchOS-Firestick.apk
+      - name: Name installable APK + version.json
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/release/app-release.apk BirchOS-Firestick.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          badging=$("$tools/aapt" dump badging BirchOS-Firestick.apk)
+          code=$(echo "$badging" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+          name=$(echo "$badging" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
+          cat > version.json <<EOF
+          {
+            "versionCode": $code,
+            "versionName": "$name",
+            "apkUrl": "https://github.com/chickneboinki/birchos-firestick/releases/download/v1.0.0/BirchOS-Firestick.apk",
+            "changelog": "Watch Now / player stability, GitHub auto-updater (no Lovable).",
+            "force": false
+          }
+          EOF
+          echo "Published version.json:"
+          cat version.json
       - name: Require a newer version before publishing
         if: ${{ !contains(github.event.head_commit.message, '[signing-setup]') }}
         run: |
           set -euo pipefail
-          curl --fail --location --retry 2 'https://github.com/chickneboinki/birchos-firestick/releases/download/v1.0.0/BirchOS-Firestick.apk?check=${{ github.run_id }}' -o "$RUNNER_TEMP/previous.apk"
+          curl --fail --location --retry 2 'https://github.com/chickneboinki/birchos-firestick/releases/download/v1.0.0/BirchOS-Firestick.apk?check=${{ github.run_id }}' -o "$RUNNER_TEMP/previous.apk" || {
+            echo "No previous APK yet — first publish ok"
+            exit 0
+          }
           python3 - <<'PYVERSION'
           import os, pathlib, re, subprocess
           tool = str(pathlib.Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0/aapt")
@@ -87,14 +107,18 @@ jobs:
               match = re.search(r"versionCode='([0-9]+)'", text)
               assert match, "Cannot read APK version"
               return int(match.group(1))
-          assert code("BirchOS-Firestick.apk") > code(pathlib.Path(os.environ["RUNNER_TEMP"]) / "previous.apk"), "Increase versionCode before publishing"
+          prev = pathlib.Path(os.environ["RUNNER_TEMP"]) / "previous.apk"
+          if prev.exists() and prev.stat().st_size > 1000:
+              assert code("BirchOS-Firestick.apk") > code(prev), "Increase versionCode before publishing"
           PYVERSION
       - name: Save installable APK
         if: ${{ !contains(github.event.head_commit.message, '[signing-setup]') }}
         uses: actions/upload-artifact@v4
         with:
           name: BirchOS-Firestick
-          path: BirchOS-Firestick.apk
+          path: |
+            BirchOS-Firestick.apk
+            version.json
           if-no-files-found: error
           retention-days: 14
       - name: Update fixed download release
@@ -104,16 +128,16 @@ jobs:
           tag_name: v1.0.0
           target_commitish: main
           name: BirchOS Firestick
-          files: BirchOS-Firestick.apk
+          body: |
+            Auto-built Firestick APK.
+            versionCode and versionName are in version.json (used by in-app updater).
+            Downloader code points at BirchOS-Firestick.apk on this release.
+          files: |
+            BirchOS-Firestick.apk
+            version.json
           fail_on_unmatched_files: true
           overwrite_files: true
 
       - name: Remove temporary signing files
         if: always()
         run: rm -f "$RUNNER_TEMP/birchos-release.p12" "$RUNNER_TEMP/expected-cert.der" "$RUNNER_TEMP/apk-cert.txt"
-
-# After a release, publish a version record your Lovable backend can serve at
-# GET /api/public/app/version with fields:
-#   versionCode, versionName, apkUrl (HTTPS to this workflow's APK artifact or a Release asset),
-#   changelog (optional), force (optional bool)
-
