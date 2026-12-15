@@ -9,7 +9,28 @@ data class Channel(val id: String, val name: String, val category: String, val a
 data class Catalog(val channels: List<Channel>, val next: Int?, val categories: List<String>)
 data class Stream(val name: String, val url: String, val headers: Map<String, String>)
 
+data class NowNext(val now: String, val next: String, val progress: Int)
+
 class TvApi(private val origin: String) {
+    fun guide(ids: List<String>): Map<String, NowNext> {
+        if (ids.isEmpty()) return emptyMap()
+        val json = read("/api/public/tv/epg?ids=${encode(ids.take(60).joinToString(","))}")
+        val schedules = json.getJSONArray("schedules")
+        val now = System.currentTimeMillis()
+        val result = mutableMapOf<String, NowNext>()
+        val fmt = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
+        for (i in 0 until schedules.length()) {
+            val s = schedules.getJSONObject(i)
+            val programs = s.getJSONArray("programs")
+            val list = (0 until programs.length()).map { programs.getJSONObject(it) }.filter { it.getLong("end") > now }
+            val current = list.firstOrNull { it.getLong("start") <= now }
+            val upcoming = list.firstOrNull { it.getLong("start") > now }
+            if (current == null && upcoming == null) continue
+            val progress = current?.let { ((now - it.getLong("start")) * 100 / (it.getLong("end") - it.getLong("start")).coerceAtLeast(1)).toInt() } ?: 0
+            result[s.getString("channelId")] = NowNext(current?.getString("title") ?: "", upcoming?.let { "Next ${fmt.format(java.util.Date(it.getLong("start")))} · ${it.getString("title")}" } ?: "", progress)
+        }
+        return result
+    }
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
     private fun read(path: String): JSONObject {
         val connection = URL(origin + path).openConnection() as HttpURLConnection
