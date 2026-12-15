@@ -10,11 +10,22 @@ object EndpointPolicy {
     }
     fun embed(id: String, movie: Boolean): String {
         require(Regex("[1-9][0-9]{0,9}(:[1-9][0-9]{0,3}:[1-9][0-9]{0,3})?").matches(id)) { "Invalid title or episode" }
-        if (movie) { require(!id.contains(':')) { "Invalid movie" }; return "https://framextv.cc/embed/$id?autoplay=1" }
+        if (movie) { require(!id.contains(':')) { "Invalid movie" }; return "https://player.autoembed.cc/embed/movie/$id?autoplay=1" }
         val parts = id.split(':')
         val season = parts.getOrNull(1) ?: "1"
         val episode = parts.getOrNull(2) ?: "1"
-        return "https://framextv.cc/embed/tv/${parts[0]}/$season/$episode?autoplay=1"
+        return "https://player.autoembed.cc/embed/tv/${parts[0]}/$season/$episode?autoplay=1"
+    }
+    fun streamPath(id: String, movie: Boolean, provider: String): String {
+        embed(id, movie)
+        val parts = id.split(':')
+        val base = "/api/stream?id=${parts[0]}&type=${if (movie) "movie" else "tv"}&provider=${java.net.URLEncoder.encode(provider, "UTF-8")}" 
+        return if (movie) base else "$base&season=${parts.getOrNull(1) ?: "1"}&episode=${parts.getOrNull(2) ?: "1"}"
+    }
+    fun allowedEmbedNavigation(value: String): Boolean {
+        val uri = runCatching { URI(value) }.getOrNull() ?: return false
+        return uri.scheme == "https" && uri.rawUserInfo == null &&
+            uri.host in listOf("player.autoembed.cc", "vidlink.pro")
     }
     fun hls(value: String): String {
         val uri = URI(value)
