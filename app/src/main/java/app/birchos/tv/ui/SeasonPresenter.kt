@@ -1,0 +1,28 @@
+package app.birchos.tv.ui
+
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.leanback.widget.Presenter
+import app.birchos.tv.R
+import app.birchos.tv.data.Season
+
+class SeasonPresenter(private val onSelect: (Season) -> Unit) : Presenter() {
+    class SeasonViewHolder(view: View) : Presenter.ViewHolder(view)
+
+    override fun onCreateViewHolder(parent: ViewGroup): Presenter.ViewHolder {
+        val view = LayoutInflater.from(parent.context).inflate(R.layout.view_tab_item, parent, false)
+        return SeasonViewHolder(view)
+    }
+
+    override fun onBindViewHolder(viewHolder: Presenter.ViewHolder, item: Any?) {
+        val season = item as Season
+        val label = viewHolder.view.findViewById<TextView>(R.id.tab_label)
+        label.text = "Season ${season.number}"
+        label.background = androidx.core.content.ContextCompat.getDrawable(label.context, R.drawable.card_focus_selector)
+        label.setOnClickListener { onSelect(season) }
+    }
+
+    override fun onUnbindViewHolder(viewHolder: Presenter.ViewHolder) {}
+}

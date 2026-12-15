@@ -1,30 +1,41 @@
-# BirchOS TV — standalone Android TV / Firestick client
+# BirchOS TV — dedicated Android TV / Firestick client
 
-This is a separate native Android project, not part of the TanStack website. It uses the website's public, read-only TV directory, stream metadata and real schedules. No account, TMDB key, private credential or subscription is needed for Live TV.
+Standalone native Android Leanback client for chickneboinki/birchos-firestick. This source is separate from the BirchOS website.
 
-## Get the APK
+## Default launch and catalog
 
-1. Open this repository's **Actions → Build Firestick APK**. The main-branch push starts a build automatically. You can also select **Run workflow**.
-2. After the green check, download **BirchOS-Firestick-debug** from that run's Artifacts and unzip it. The APK is `app-debug.apk`.
-3. Enable installing unknown apps on your Firestick for your chosen installer, then sideload the APK. With an already paired Android debugging tool: `adb install -r app-debug.apk`.
-4. Launch **BirchOS TV**. Enter your published BirchOS HTTPS website address and choose **Connect**. A Lovable editor/preview URL may require access that this native client does not have; use your published site.
+The launcher opens BirchActivity, restores the service origin, and defaults to https://birchostvv.lovable.app without manual URL entry. An optional BIRCHOS_BASE_URL build variable overrides that origin. SetupActivity remains available for explicit configuration.
 
-The website is not published yet. Publish it in Lovable before connecting. No guessed live address is baked into the app. Optionally set repository Actions variable `BIRCHOS_BASE_URL` or pass `base_url` when running the workflow; the same address can be changed inside the app.
+Home, Movies, TV Series and Anime query the website's public read-only endpoint:
 
-## Included
+- `/api/public/catalog?section=home|movies|tv|anime&q=...&offset=0&limit=20`
+- `/api/public/catalog?id=550&type=movie`
+- `/api/public/catalog?id=1399&type=tv&season=2`
 
-- Native landscape interface with focusable D-pad controls, channel/category search and paginated channel browsing (60 channels per page).
-- Media3/ExoPlayer HLS playback, embedded captions when supplied by the broadcaster, media remote controls and Back to the guide.
-- Read-only now/next listings from the real EPG; unavailable schedules and unverified feed status are explicit.
-- HTTPS-only service and stream URLs; no arbitrary stream proxy, unlocker or paid-channel restreams.
-- Stops playback and releases player/session resources when leaving the app.
+Rows use ID, title, media type, image URLs, overview, date and rating. Detail responses expose runtime, cast, season metadata and episodes for the selected season. Selecting another season fetches that season on demand. IDs for playable episodes preserve `seriesId:season:episode`.
 
-This first client is **Live TV only**. Website movies, anime, accounts and watch parties are not ported. Directory membership never guarantees stream availability, country access or playback rights. The original server-side restrictions remain authoritative.
+TMDB credentials stay on the website server. Neither credentials nor private account data belong in this client. The website must be published with the new public endpoint before the client can populate its tabs.
 
-## Build details
+## Playback
 
-Java 17, Gradle 8.9, Android Gradle Plugin 8.7.3, Kotlin 2.0.21, SDK 35, minimum Android 6/API 23 and Media3 1.5.1. GitHub installs tools and runs only three endpoint-policy unit tests plus the debug APK build. Locally with Android SDK and Gradle installed: `gradle :app:testDebugUnitTest :app:assembleDebug`.
+Live TV and Sports retain Media3/ExoPlayer HLS playback and the existing public TV APIs. Movies and episodes use a hardware-accelerated WebView at the fixed FrameXTV HTTPS embed origin; HTML is never sent to ExoPlayer. File/content access, insecure mixed content, pop-up windows and unrelated top-level navigation are disabled. Loading failures show a message rather than crash the HLS player.
 
-The debug APK is automatically debug-signed and intended for sideload testing, not Amazon Appstore distribution. GitHub-hosted runners may regenerate the debug signing key; uninstall the previous testing build before installing if Android reports a signature conflict. Stable release signing and an Amazon store submission are not configured. The workflow uses the GitHub account's Actions allowance; check its Actions billing settings if GitHub reports a usage limit.
+The remote D-pad controls the web player. Play/pause keys are forwarded to directly accessible HTML video elements; cross-origin iframe players may require their own on-screen controls. Stop exits and Back returns to details. Provider availability, geographic restrictions and playback rights still apply; a catalog entry does not guarantee a playable stream.
 
-A real Firestick check is still required for remote focus, decoder compatibility and audio/video playback. Source/package validation is not a successful APK build.
+## Fixed APK release
+
+A main-branch push or manual run triggers `.github/workflows/build-apk.yml`. The workflow installs Java 17, Gradle 8.9 and Android SDK 35, runs the focused endpoint-policy tests, and builds the debug-signed sideload APK. It names the result `BirchOS-Firestick.apk`, uploads a run artifact, and uses `softprops/action-gh-release@v2` with `contents: write` to replace the asset on release tag `v1.0.0`.
+
+The expected fixed download URL is:
+`https://github.com/chickneboinki/birchos-firestick/releases/download/v1.0.0/BirchOS-Firestick.apk`
+
+The tinyurl.com/birchosapk redirect must already point to this URL; this source does not modify or verify that redirect. The workflow uses the repository's Actions allowance.
+
+The APK is debug-signed, not an Amazon Appstore release. Runner-generated signing keys may differ between builds, requiring uninstall before reinstall if signatures conflict. Stable signing credentials are not included.
+
+## Verification status
+
+The website catalog's live Home/Anime and movie/TV detail responses and four focused contract tests passed. Android XML and archive contents were inspected. The Android SDK/compiler is unavailable in this workspace, so the APK and Android unit tests have not run here. GitHub returned account-suspended errors for both connected accounts, preventing pushing this source or monitoring Actions. Restore repository access, upload this tree to main, then verify the Actions build and real Firestick playback/remote controls.
+
+Local Android build with the SDK and Gradle installed:
+`gradle --no-daemon --max-workers=2 :app:testDebugUnitTest :app:assembleDebug`

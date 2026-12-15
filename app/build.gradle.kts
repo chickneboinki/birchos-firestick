@@ -1,6 +1,6 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
-val serviceUrl = providers.environmentVariable("BIRCHOS_BASE_URL").getOrElse("").ifBlank { "https://birchostvv.lovable.app" }
-require(Regex("https://[A-Za-z0-9.-]+(?::[0-9]+)?/?").matches(serviceUrl)) { "BIRCHOS_BASE_URL must be an HTTPS origin without a path" }
+val serviceUrl = providers.environmentVariable("BIRCHOS_BASE_URL").orElse("https://birchostvv.lovable.app").get().ifBlank { "https://birchostvv.lovable.app" }
+require(serviceUrl.isEmpty() || Regex("https://[A-Za-z0-9.-]+(?::[0-9]+)?/?").matches(serviceUrl)) { "BIRCHOS_BASE_URL must be an HTTPS origin without a path" }
 android {
     namespace = "app.birchos.tv"
     compileSdk = 35
@@ -8,8 +8,8 @@ android {
         applicationId = "app.birchos.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 1
+        versionName = "0.1.0"
         buildConfigField("String", "BASE_URL", "\"${serviceUrl.trimEnd('/')}\"")
     }
     buildFeatures { buildConfig = true }
@@ -17,6 +17,11 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.leanback:leanback:1.0.0")
+    implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")

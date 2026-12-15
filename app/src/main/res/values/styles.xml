@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="Theme.Leanback">
+        <item name="android:windowBackground">@color/bg_base</item>
+        <item name="android:colorBackground">@color/bg_base</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="defaultBrandColor">@color/bg_base</item>
+        <item name="defaultBrandColorDark">@color/bg_base</item>
+        <item name="defaultSearchColor">@color/accent</item>
+        <item name="playbackProgressPrimaryColor">@color/accent</item>
+        <item name="playbackProgressSecondaryColor">@color/text_muted</item>
+    </style>
+
+    <style name="AppTheme.NoRows" parent="AppTheme" />
+
+    <style name="TabText">
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">22dp</item>
+        <item name="android:paddingEnd">22dp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+    </style>
+</resources>
