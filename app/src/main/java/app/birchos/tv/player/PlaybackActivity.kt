@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -31,12 +32,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import app.birchos.tv.EndpointPolicy
@@ -53,15 +52,12 @@ import java.util.concurrent.TimeUnit
 @UnstableApi
 class PlaybackActivity : Activity() {
     private var player: ExoPlayer? = null
-    private var trackSelector: DefaultTrackSelector? = null
     private lateinit var root: FrameLayout
     private lateinit var playerView: PlayerView
     private lateinit var status: TextView
     private lateinit var titleLabel: TextView
     private lateinit var controls: LinearLayout
     private lateinit var btnPlay: TextView
-    private lateinit var btnRew: TextView
-    private lateinit var btnFwd: TextView
     private lateinit var btnServers: TextView
     private lateinit var btnQuality: TextView
     private lateinit var btnLang: TextView
@@ -85,7 +81,8 @@ class PlaybackActivity : Activity() {
     private var embedList: List<Pair<String, String>> = emptyList()
     private var embedIndex = 0
     private var currentSubs: List<VodSubtitle> = emptyList()
-    private var captionsOn = false
+    private var currentStreamUrl: String? = null
+    private var currentMime: String = MimeTypes.APPLICATION_M3U8
     private var released = false
     private var controlsVisible = false
     private var isPaused = false
@@ -246,28 +243,16 @@ class PlaybackActivity : Activity() {
             )
         }
 
-        btnServers = iconBtn("Servers").apply {
-            setOnClickListener { pickServer(); showControls() }
-        }
-        btnQuality = iconBtn("Quality").apply {
-            setOnClickListener { pickQuality(); showControls() }
-        }
-        btnLang = iconBtn("Language").apply {
-            setOnClickListener { pickLanguage(); showControls() }
-        }
-        btnCaptions = iconBtn("CC").apply {
-            setOnClickListener { pickCaptions(); showControls() }
-        }
-        btnRew = iconBtn("−10").apply {
-            setOnClickListener { seekBy(-10_000); showControls() }
-        }
+        btnServers = iconBtn("Servers").apply { setOnClickListener { pickServer(); showControls() } }
+        btnQuality = iconBtn("Quality").apply { setOnClickListener { pickQuality(); showControls() } }
+        btnLang = iconBtn("Language").apply { setOnClickListener { pickLanguage(); showControls() } }
+        btnCaptions = iconBtn("CC").apply { setOnClickListener { pickCaptions(); showControls() } }
+        val btnRew = iconBtn("−10").apply { setOnClickListener { seekBy(-10_000); showControls() } }
         btnPlay = iconBtn("❚❚").apply {
             textSize = 16f
             setOnClickListener { togglePlayPause() }
         }
-        btnFwd = iconBtn("+10").apply {
-            setOnClickListener { seekBy(10_000); showControls() }
-        }
+        val btnFwd = iconBtn("+10").apply { setOnClickListener { seekBy(10_000); showControls() } }
 
         icons.addView(btnServers)
         icons.addView(btnQuality)
@@ -330,13 +315,11 @@ class PlaybackActivity : Activity() {
         val exo = player ?: return
         val d = exo.duration
         val t = exo.currentPosition + deltaMs
-        exo.seekTo(
-            when {
-                t < 0 -> 0
-                d > 0 -> t.coerceAtMost(d)
-                else -> t
-            }
-        )
+        exo.seekTo(when {
+            t < 0 -> 0
+            d > 0 -> t.coerceAtMost(d)
+            else -> t
+        })
     }
 
     private fun togglePlayPause() {
@@ -394,114 +377,71 @@ class PlaybackActivity : Activity() {
     }
 
     private fun pickLanguage() {
-        val exo = player
-        val groups = exo?.currentTracks?.groups ?: emptyList()
-        val audio = mutableListOf<Pair<String, () -> Unit>>()
-        audio += "Default" to {
-            trackSelector?.setParameters(
-                trackSelector!!.buildUponParameters().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO)
-            )
-        }
-        groups.forEach { group ->
-            if (group.type != androidx.media3.common.C.TRACK_TYPE_AUDIO) return@forEach
-            for (i in 0 until group.length) {
-                val format = group.getTrackFormat(i)
-                val name = format.label ?: format.language ?: "Track ${i + 1}"
-                audio += name to {
-                    trackSelector?.setParameters(
-                        trackSelector!!.buildUponParameters()
-                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i))
-                    )
-                }
-            }
-        }
-        if (audio.size <= 1) {
-            Toast.makeText(this, "Only one audio track", Toast.LENGTH_SHORT).show()
+        // Prefer server-side language by picking alternate labeled sources
+        val langish = nativeStreams.map { it.label }.filter {
+            it.contains("dub", true) || it.contains("sub", true) ||
+                it.contains("eng", true) || it.contains("jpn", true) ||
+                it.contains("multi", true)
+        }.distinct()
+        if (langish.isEmpty()) {
+            Toast.makeText(this, "Language: default for this stream", Toast.LENGTH_SHORT).show()
             return
         }
         AlertDialog.Builder(this)
             .setTitle("Language")
-            .setItems(audio.map { it.first }.toTypedArray()) { _, which -> audio[which].second() }
+            .setItems(langish.toTypedArray()) { _, which ->
+                val label = langish[which]
+                val idx = nativeStreams.indexOfFirst { it.label == label }
+                if (idx >= 0) {
+                    nativeIndex = idx
+                    startNextNative(titleText)
+                }
+            }
             .show()
     }
 
     private fun pickCaptions() {
-        val options = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
-
-        options += "Off"
-        actions += {
-            captionsOn = false
-            playerView.subtitleView?.visibility = View.GONE
-            trackSelector?.setParameters(
-                trackSelector!!.buildUponParameters()
-                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
-            )
-            btnCaptions.text = "CC"
-        }
-
-        // External VTT from provider
-        currentSubs.forEach { sub ->
-            options += sub.label.ifBlank { sub.lang.ifBlank { "Subtitle" } }
-            actions += {
-                captionsOn = true
-                btnCaptions.text = "CC·"
-                // Reload current stream with subtitle URI attached
-                val exo = player ?: return@plus
-                val pos = exo.currentPosition
-                val current = exo.currentMediaItem ?: return@plus
-                val withSub = current.buildUpon()
-                    .setSubtitleConfigurations(
-                        listOf(
-                            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(sub.url))
-                                .setMimeType(MimeTypes.TEXT_VTT)
-                                .setLanguage(sub.lang.ifBlank { "en" })
-                                .setLabel(sub.label)
-                                .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
-                                .build()
-                        )
-                    ).build()
-                exo.setMediaItem(withSub)
-                exo.prepare()
-                exo.seekTo(pos)
-                exo.playWhenReady = true
-                trackSelector?.setParameters(
-                    trackSelector!!.buildUponParameters()
-                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
-                )
-                playerView.subtitleView?.visibility = View.VISIBLE
-            }
-        }
-
-        // In-manifest text tracks
-        val groups = player?.currentTracks?.groups ?: emptyList()
-        groups.forEach { group ->
-            if (group.type != androidx.media3.common.C.TRACK_TYPE_TEXT) return@forEach
-            for (i in 0 until group.length) {
-                val format = group.getTrackFormat(i)
-                val name = format.label ?: format.language ?: "CC ${i + 1}"
-                options += name
-                actions += {
-                    captionsOn = true
-                    btnCaptions.text = "CC·"
-                    trackSelector?.setParameters(
-                        trackSelector!!.buildUponParameters()
-                            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
-                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i))
-                    )
-                    playerView.subtitleView?.visibility = View.VISIBLE
-                }
-            }
-        }
-
-        if (options.size == 1) {
+        if (currentSubs.isEmpty()) {
             Toast.makeText(this, "No captions on this stream", Toast.LENGTH_SHORT).show()
             return
         }
+        val options = mutableListOf("Off")
+        options.addAll(currentSubs.map { it.label.ifBlank { it.lang.ifBlank { "Subtitle" } } })
         AlertDialog.Builder(this)
             .setTitle("Captions")
-            .setItems(options.toTypedArray()) { _, which -> actions[which]() }
+            .setItems(options.toTypedArray()) { _, which ->
+                if (which == 0) {
+                    btnCaptions.text = "CC"
+                    reloadWithSubtitle(null)
+                } else {
+                    val sub = currentSubs[which - 1]
+                    btnCaptions.text = "CC·"
+                    reloadWithSubtitle(sub)
+                }
+            }
             .show()
+    }
+
+    private fun reloadWithSubtitle(sub: VodSubtitle?) {
+        val url = currentStreamUrl ?: return
+        val exo = player ?: return
+        val pos = exo.currentPosition
+        val builder = MediaItem.Builder().setUri(url).setMimeType(currentMime)
+        if (sub != null) {
+            builder.setSubtitleConfigurations(
+                listOf(
+                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                        .setMimeType(MimeTypes.TEXT_VTT)
+                        .setLanguage(sub.lang.ifBlank { "en" })
+                        .setLabel(sub.label)
+                        .build()
+                )
+            )
+        }
+        exo.setMediaItem(builder.build())
+        exo.prepare()
+        exo.seekTo(pos)
+        exo.playWhenReady = true
     }
 
     private fun showControls() {
@@ -587,7 +527,6 @@ class PlaybackActivity : Activity() {
     private fun playVod(id: String, type: ContentType, title: String) {
         runOnUiThread { status.text = "Finding sources…" }
         embedList = runCatching { EndpointPolicy.embeds(id, type == ContentType.MOVIE) }.getOrDefault(emptyList())
-        // ANIME uses same TV stream path (type=tv) — scan all providers first
         val streams = runCatching { VodApi.resolve(id, type == ContentType.MOVIE) }.getOrElse {
             Log.e(TAG, "VodApi.resolve failed", it)
             emptyList()
@@ -706,6 +645,8 @@ class PlaybackActivity : Activity() {
         if (isFinishing) return
         playerView.visibility = View.VISIBLE
         released = false
+        currentStreamUrl = url
+        currentMime = mimeType
 
         try {
             val http = DefaultHttpDataSource.Factory()
@@ -713,11 +654,8 @@ class PlaybackActivity : Activity() {
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(12_000)
                 .setReadTimeoutMs(15_000)
-            val selector = DefaultTrackSelector(this)
-            trackSelector = selector
             val exo = ExoPlayer.Builder(this)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(http))
-                .setTrackSelector(selector)
                 .build()
             player = exo
             playerView.player = exo
@@ -743,7 +681,6 @@ class PlaybackActivity : Activity() {
                             isPaused = false
                             btnPlay.text = "❚❚"
                             updateTitleVisibility()
-                            // Keep chrome hidden while playing — user presses Down to open
                         }
                         Player.STATE_ENDED -> {
                             status.visibility = View.VISIBLE
@@ -823,7 +760,6 @@ class PlaybackActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                // Left / Right always seek — do NOT open chrome
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     if (player != null && !embedFallback) {
                         seekBy(-10_000)
@@ -836,13 +772,11 @@ class PlaybackActivity : Activity() {
                         return true
                     }
                 }
-                // Down opens chrome
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
                     showControls()
                     btnPlay.requestFocus()
                     return true
                 }
-                // Up hides chrome while playing
                 KeyEvent.KEYCODE_DPAD_UP -> {
                     if (controlsVisible && !isPaused) {
                         hideControlsBar()
@@ -911,7 +845,6 @@ class PlaybackActivity : Activity() {
             it.release()
         }
         player = null
-        trackSelector = null
     }
 
     private fun releaseAll() {
