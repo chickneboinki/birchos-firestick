@@ -26,7 +26,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
-import android.widget.Toast
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -47,17 +46,26 @@ import app.birchos.tv.data.WatchProgress
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
+/**
+ * Custom Player 1 — YouTube-style bottom chrome.
+ * - Title only while paused
+ * - No server chips on the video surface (Menu opens servers)
+ * - Full D-pad focus chain for Fire TV remote
+ */
 @UnstableApi
 class PlaybackActivity : Activity() {
     private var player: ExoPlayer? = null
     private lateinit var root: FrameLayout
     private lateinit var playerView: PlayerView
     private lateinit var status: TextView
-    private lateinit var topTitle: TextView
-    private lateinit var sourceChips: LinearLayout
+    private lateinit var titleLabel: TextView
     private lateinit var controls: LinearLayout
-    private lateinit var playPause: TextView
-    private lateinit var timeText: TextView
+    private lateinit var btnPlay: TextView
+    private lateinit var btnRew: TextView
+    private lateinit var btnFwd: TextView
+    private lateinit var btnServers: TextView
+    private lateinit var timePos: TextView
+    private lateinit var timeDur: TextView
     private lateinit var seekBar: SeekBar
     private var vodWebView: WebView? = null
     private val main = Handler(Looper.getMainLooper())
@@ -75,8 +83,8 @@ class PlaybackActivity : Activity() {
     private var embedList: List<Pair<String, String>> = emptyList()
     private var embedIndex = 0
     private var released = false
-    private var playbackSpeed = 1.0f
     private var controlsVisible = true
+    private var isPaused = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,7 +97,7 @@ class PlaybackActivity : Activity() {
             val vodTypeName = intent.getStringExtra(EXTRA_VOD_TYPE)
             titleText = intent.getStringExtra(EXTRA_TITLE) ?: ""
             poster = intent.getStringExtra(EXTRA_POSTER)
-            topTitle.text = titleText.ifBlank { "Now Playing" }
+            titleLabel.text = titleText
 
             if (liveChannelId.isNullOrBlank() && vodId.isNullOrBlank()) {
                 status.text = "Nothing to play"
@@ -122,22 +130,33 @@ class PlaybackActivity : Activity() {
         }
     }
 
-    private fun gold(): Int = 0xFFE8C15A.toInt()
+    private fun focusBg(focused: Boolean): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (focused) 0x33FFFFFF else Color.TRANSPARENT)
+            setStroke(if (focused) dp(2) else 0, Color.WHITE)
+        }
 
-    private fun chip(label: String, filled: Boolean = false): TextView =
+    private fun iconBtn(label: String): TextView =
         TextView(this).apply {
             text = label
-            setTextColor(if (filled) 0xFF0B0F14.toInt() else Color.WHITE)
-            textSize = 12f
-            typeface = Typeface.SANS_SERIF
-            setPadding(dp(12), dp(7), dp(12), dp(7))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(999).toFloat()
-                setColor(if (filled) gold() else 0x66000000)
-                setStroke(dp(1), if (filled) gold() else 0x44FFFFFF)
-            }
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
             isFocusable = true
+            isFocusableInTouchMode = true
             isClickable = true
+            val size = dp(48)
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            }
+            background = focusBg(false)
+            setOnFocusChangeListener { v, has ->
+                v.background = focusBg(has)
+                if (has) showControls()
+            }
         }
 
     private fun buildUi() {
@@ -147,6 +166,8 @@ class PlaybackActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
+            // Click empty area toggles chrome; does not steal D-pad focus from buttons
+            isFocusable = false
             isClickable = true
             setOnClickListener { toggleControls() }
         }
@@ -159,6 +180,8 @@ class PlaybackActivity : Activity() {
             useController = false
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setBackgroundColor(Color.BLACK)
+            isFocusable = false
+            isFocusableInTouchMode = false
         }
         root.addView(playerView)
 
@@ -176,39 +199,27 @@ class PlaybackActivity : Activity() {
         }
         root.addView(status)
 
-        topTitle = TextView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END
-            ).apply { topMargin = dp(20); marginEnd = dp(20) }
-            setTextColor(0xEEFFFFFF.toInt())
-            textSize = 12f
-            setPadding(dp(10), dp(5), dp(10), dp(5))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
-                setColor(0x99000000)
-            }
-            maxWidth = dp(320)
-            maxLines = 1
-        }
-        root.addView(topTitle)
-
-        sourceChips = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // Title — only visible while paused (YouTube-style)
+        titleLabel = TextView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.START
+                Gravity.TOP
             ).apply {
-                topMargin = dp(20)
-                marginStart = dp(20)
-                marginEnd = dp(180)
+                topMargin = dp(36)
+                marginStart = dp(40)
+                marginEnd = dp(40)
             }
+            setTextColor(Color.WHITE)
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            maxLines = 2
         }
-        root.addView(sourceChips)
+        root.addView(titleLabel)
 
-        // Bottom bar — thin gradient, not a chunky panel
+        // Bottom chrome
         controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(
@@ -216,21 +227,97 @@ class PlaybackActivity : Activity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
             )
-            setPadding(dp(24), dp(28), dp(24), dp(18))
+            setPadding(dp(36), dp(32), dp(36), dp(28))
             background = GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(0xEE000000.toInt(), 0x00000000)
+                intArrayOf(0xF0000000.toInt(), 0x00000000)
             )
+            // Keep focus inside this bar when visible
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
 
-        seekBar = SeekBar(this).apply {
-            max = 1000
+        // Icon row: servers · rewind · play · forward
+        val icons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            progressDrawable?.setTint(gold())
-            thumb?.setTint(gold())
+        }
+
+        btnServers = iconBtn("☰").apply {
+            contentDescription = "Servers"
+            setOnClickListener { pickServer(); showControls() }
+            setOnKeyListener(controlKeyListener)
+        }
+        btnRew = iconBtn("↺").apply {
+            textSize = 16f
+            text = "−10"
+            setOnClickListener {
+                player?.let { it.seekTo((it.currentPosition - 10_000).coerceAtLeast(0)) }
+                showControls()
+            }
+            setOnKeyListener(controlKeyListener)
+        }
+        btnPlay = iconBtn("❚❚").apply {
+            textSize = 20f
+            setOnClickListener { togglePlayPause() }
+            setOnKeyListener(controlKeyListener)
+        }
+        btnFwd = iconBtn("+10").apply {
+            textSize = 16f
+            setOnClickListener {
+                player?.let {
+                    val d = it.duration
+                    val t = it.currentPosition + 10_000
+                    it.seekTo(if (d > 0) t.coerceAtMost(d) else t)
+                }
+                showControls()
+            }
+            setOnKeyListener(controlKeyListener)
+        }
+
+        // Focus chain left ↔ right
+        btnServers.nextFocusRightId = View.NO_ID
+        icons.addView(btnServers)
+        icons.addView(btnRew)
+        icons.addView(btnPlay)
+        icons.addView(btnFwd)
+
+        controls.addView(icons)
+
+        // Progress row: time — seek — duration
+        val progressRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+
+        timePos = TextView(this).apply {
+            text = "0:00"
+            setTextColor(0xCCFFFFFF.toInt())
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        progressRow.addView(timePos)
+
+        seekBar = SeekBar(this).apply {
+            max = 1000
+            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            lp.marginStart = dp(12)
+            lp.marginEnd = dp(12)
+            layoutParams = lp
+            progressDrawable?.setTint(Color.WHITE)
+            thumb?.setTint(Color.WHITE)
+            isFocusable = true
+            isFocusableInTouchMode = true
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (!fromUser) return
@@ -241,99 +328,90 @@ class PlaybackActivity : Activity() {
                 override fun onStartTrackingTouch(sb: SeekBar?) { cancelHide() }
                 override fun onStopTrackingTouch(sb: SeekBar?) { scheduleHide() }
             })
-        }
-        controls.addView(seekBar)
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(6) }
-        }
-
-        playPause = chip("❚❚", filled = true).apply {
-            textSize = 14f
-            setOnClickListener {
-                val exo = player ?: return@setOnClickListener
-                exo.playWhenReady = !exo.playWhenReady
-                text = if (exo.playWhenReady) "❚❚" else "▶"
-                showControls()
-            }
-        }
-        row.addView(playPause)
-
-        fun spacer(w: Int) = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(w), 1)
-        }
-
-        row.addView(spacer(8))
-        row.addView(chip("−10").apply {
-            setOnClickListener {
-                player?.let { it.seekTo((it.currentPosition - 10_000).coerceAtLeast(0)) }
-                showControls()
-            }
-        })
-        row.addView(spacer(6))
-        row.addView(chip("+10").apply {
-            setOnClickListener {
-                player?.let {
-                    val d = it.duration
-                    val t = it.currentPosition + 10_000
-                    it.seekTo(if (d > 0) t.coerceAtMost(d) else t)
+            setOnFocusChangeListener { _, has -> if (has) showControls() }
+            setOnKeyListener { _, keyCode, event ->
+                if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                val exo = player ?: return@setOnKeyListener false
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        exo.seekTo((exo.currentPosition - 10_000).coerceAtLeast(0))
+                        showControls()
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        val d = exo.duration
+                        val t = exo.currentPosition + 10_000
+                        exo.seekTo(if (d > 0) t.coerceAtMost(d) else t)
+                        showControls()
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        togglePlayPause()
+                        true
+                    }
+                    else -> false
                 }
-                showControls()
             }
-        })
+        }
+        progressRow.addView(seekBar)
 
-        timeText = TextView(this).apply {
-            text = "00:00 / 00:00"
+        timeDur = TextView(this).apply {
+            text = "0:00"
             setTextColor(0xCCFFFFFF.toInt())
             textSize = 12f
-            val lp = LinearLayout.LayoutParams(
+            layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            lp.marginStart = dp(12)
-            layoutParams = lp
         }
-        row.addView(timeText)
+        progressRow.addView(timeDur)
 
-        val flex = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-        }
-        row.addView(flex)
-
-        row.addView(chip("Servers").apply { setOnClickListener { pickServer(); showControls() } })
-        row.addView(spacer(6))
-        row.addView(chip("Speed").apply { setOnClickListener { cycleSpeed(); showControls() } })
-        row.addView(spacer(6))
-        row.addView(chip("Retry").apply {
-            setOnClickListener {
-                nativeIndex = 0
-                embedIndex = 0
-                if (nativeStreams.isNotEmpty()) startNextNative(titleText)
-                else openFallback(titleText)
-                showControls()
-            }
-        })
-
-        controls.addView(row)
+        controls.addView(progressRow)
         root.addView(controls)
-        playPause.requestFocus()
+
+        // Default focus on play
+        btnPlay.requestFocus()
+    }
+
+    private val controlKeyListener = View.OnKeyListener { v, keyCode, event ->
+        if (event.action != KeyEvent.ACTION_DOWN) return@OnKeyListener false
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
+                v.performClick()
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                // Up from icons → seek bar
+                seekBar.requestFocus()
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                seekBar.requestFocus()
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun togglePlayPause() {
+        val exo = player ?: return
+        exo.playWhenReady = !exo.playWhenReady
+        isPaused = !exo.playWhenReady
+        btnPlay.text = if (exo.playWhenReady) "❚❚" else "▶"
+        updateTitleVisibility()
+        showControls()
+    }
+
+    private fun updateTitleVisibility() {
+        // Title only when paused (and controls are up)
+        titleLabel.visibility = if (isPaused && controlsVisible) View.VISIBLE else View.GONE
     }
 
     private fun pickServer() {
         val items = mutableListOf<String>()
-        nativeStreams.forEachIndexed { i, s ->
-            items += s.label.ifBlank { "Source ${i + 1}" }
-        }
+        nativeStreams.forEachIndexed { i, s -> items += s.label.ifBlank { "Source ${i + 1}" } }
         embedList.forEach { (name, _) -> items += "Embed · $name" }
-        if (items.isEmpty()) {
-            Toast.makeText(this, "No servers for this title", Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (items.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("Servers")
             .setItems(items.toTypedArray()) { _, which ->
@@ -348,31 +426,27 @@ class PlaybackActivity : Activity() {
             .show()
     }
 
-    private fun cycleSpeed() {
-        val options = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
-        val idx = options.indexOfFirst { it == playbackSpeed }.let { if (it < 0) 1 else (it + 1) % options.size }
-        playbackSpeed = options[idx]
-        player?.setPlaybackSpeed(playbackSpeed)
-        Toast.makeText(this, "${playbackSpeed}x", Toast.LENGTH_SHORT).show()
-    }
-
     private fun showControls() {
         controls.visibility = View.VISIBLE
-        sourceChips.visibility = View.VISIBLE
-        topTitle.visibility = View.VISIBLE
         controlsVisible = true
+        updateTitleVisibility()
         scheduleHide()
+        if (currentFocus == null || currentFocus === root || currentFocus === playerView) {
+            btnPlay.requestFocus()
+        }
     }
 
     private fun hideControlsBar() {
+        // Keep controls visible while paused so user can hit play
+        if (isPaused) return
         controls.visibility = View.GONE
-        sourceChips.visibility = View.GONE
-        topTitle.visibility = View.GONE
         controlsVisible = false
+        titleLabel.visibility = View.GONE
     }
 
     private fun toggleControls() {
-        if (controlsVisible) hideControlsBar() else showControls()
+        if (controlsVisible && !isPaused) hideControlsBar()
+        else showControls()
     }
 
     private fun cancelHide() {
@@ -382,21 +456,22 @@ class PlaybackActivity : Activity() {
 
     private fun scheduleHide() {
         cancelHide()
+        if (isPaused) return
         val r = Runnable { hideControlsBar() }
         hideControls = r
-        main.postDelayed(r, 4500)
+        main.postDelayed(r, 4000)
     }
 
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     private fun fmt(ms: Long): String {
-        if (ms <= 0) return "00:00"
+        if (ms <= 0) return "0:00"
         val h = TimeUnit.MILLISECONDS.toHours(ms)
         val m = TimeUnit.MILLISECONDS.toMinutes(ms) % 60
         val s = TimeUnit.MILLISECONDS.toSeconds(ms) % 60
         return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
-        else String.format(Locale.US, "%02d:%02d", m, s)
+        else String.format(Locale.US, "%d:%02d", m, s)
     }
 
     private fun startUiTicker() {
@@ -407,13 +482,19 @@ class PlaybackActivity : Activity() {
                 if (exo != null) {
                     val pos = exo.currentPosition.coerceAtLeast(0)
                     val dur = exo.duration.coerceAtLeast(0)
-                    timeText.text = "${fmt(pos)} / ${fmt(dur)}"
+                    timePos.text = fmt(pos)
+                    timeDur.text = fmt(dur)
                     if (dur > 0 && !seekBar.isPressed) {
                         seekBar.progress = ((pos * 1000.0) / dur).toInt().coerceIn(0, 1000)
                     }
-                    playPause.text = if (exo.playWhenReady && exo.isPlaying) "❚❚" else "▶"
+                    val paused = !exo.playWhenReady || !exo.isPlaying
+                    if (paused != isPaused) {
+                        isPaused = paused
+                        btnPlay.text = if (paused) "▶" else "❚❚"
+                        updateTitleVisibility()
+                    }
                 }
-                main.postDelayed(this, 500)
+                main.postDelayed(this, 400)
             }
         }
         uiTicker = tick
@@ -438,33 +519,11 @@ class PlaybackActivity : Activity() {
             nativeStreams = streams
             nativeIndex = 0
             embedIndex = 0
-            bindSourceChips()
             when {
                 streams.isNotEmpty() -> startNextNative(title)
                 embedList.isNotEmpty() -> openFallback(title)
-                else -> status.text = "No streams for this title yet.\nTry another title or press Back."
+                else -> status.text = "No streams for this title yet.\nPress Back."
             }
-        }
-    }
-
-    private fun bindSourceChips() {
-        sourceChips.removeAllViews()
-        nativeStreams.take(4).forEachIndexed { index, stream ->
-            val short = stream.label.substringBefore(" · ").ifBlank { "S${index + 1}" }
-            val pill = chip(short, filled = index == 0).apply {
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-                if (index > 0) lp.marginStart = dp(6)
-                layoutParams = lp
-                setOnClickListener {
-                    nativeIndex = index
-                    startNextNative(titleText)
-                    showControls()
-                }
-            }
-            sourceChips.addView(pill)
         }
     }
 
@@ -487,7 +546,7 @@ class PlaybackActivity : Activity() {
         val next = embedList.getOrNull(embedIndex++)
         if (next == null) {
             status.visibility = View.VISIBLE
-            status.text = "$title\nNo working sources.\nMenu = try servers · Back = exit"
+            status.text = "$title\nNo working sources.\nMenu = servers · Back = exit"
             return
         }
         val (name, url) = next
@@ -543,7 +602,6 @@ class PlaybackActivity : Activity() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
                     failedLoad = true
-                    // Auto-advance to next embed provider
                     main.post { openFallback(title) }
                 }
             }
@@ -552,7 +610,6 @@ class PlaybackActivity : Activity() {
         status.text = "Loading $providerName…"
         status.visibility = View.VISIBLE
         web.loadUrl(url)
-        web.requestFocus()
     }
 
     private fun startHls(
@@ -581,7 +638,6 @@ class PlaybackActivity : Activity() {
                 .build()
             player = exo
             playerView.player = exo
-            exo.setPlaybackSpeed(playbackSpeed)
 
             exo.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
@@ -601,12 +657,18 @@ class PlaybackActivity : Activity() {
                             status.visibility = View.GONE
                             startProgressTicker()
                             startUiTicker()
+                            isPaused = false
+                            btnPlay.text = "❚❚"
+                            updateTitleVisibility()
                             showControls()
-                            playPause.requestFocus()
+                            btnPlay.requestFocus()
                         }
                         Player.STATE_ENDED -> {
                             status.visibility = View.VISIBLE
                             status.text = "Stream ended"
+                            isPaused = true
+                            btnPlay.text = "▶"
+                            updateTitleVisibility()
                             persistProgress(exo.duration.coerceAtLeast(0), exo.duration.coerceAtLeast(0))
                         }
                         else -> {
@@ -614,6 +676,12 @@ class PlaybackActivity : Activity() {
                             status.text = "Connecting…"
                         }
                     }
+                }
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isPaused = !playing
+                    btnPlay.text = if (playing) "❚❚" else "▶"
+                    updateTitleVisibility()
+                    if (!playing) showControls()
                 }
             })
 
@@ -673,21 +741,40 @@ class PlaybackActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
-                    if (!controlsVisible) { showControls(); return true }
-                }
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                    player?.let {
-                        it.playWhenReady = !it.playWhenReady
-                        playPause.text = if (it.playWhenReady) "❚❚" else "▶"
-                    }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_PLAY,
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    if (event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) player?.play()
+                    else if (event.keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) player?.pause()
+                    else togglePlayPause()
                     showControls()
+                    btnPlay.requestFocus()
                     return true
                 }
-                KeyEvent.KEYCODE_MEDIA_PLAY -> { player?.play(); showControls(); return true }
-                KeyEvent.KEYCODE_MEDIA_PAUSE -> { player?.pause(); showControls(); return true }
-                KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_BACK -> { finish(); return true }
-                KeyEvent.KEYCODE_MENU -> { pickServer(); return true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
+                    if (!controlsVisible) {
+                        showControls()
+                        btnPlay.requestFocus()
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (!controlsVisible) {
+                        showControls()
+                        btnPlay.requestFocus()
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_BACK -> {
+                    finish()
+                    return true
+                }
+                KeyEvent.KEYCODE_MENU -> {
+                    showControls()
+                    pickServer()
+                    return true
+                }
             }
         }
         return super.dispatchKeyEvent(event)
@@ -702,7 +789,7 @@ class PlaybackActivity : Activity() {
     override fun onStart() {
         super.onStart()
         vodWebView?.onResume()
-        player?.play()
+        if (!isPaused) player?.play()
     }
 
     private fun releasePlayerOnly() {
