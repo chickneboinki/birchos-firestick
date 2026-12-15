@@ -44,12 +44,12 @@ data class VodStream(val url: String, val headers: Map<String, String>)
 class CatalogApi(private val origin: String) {
     fun section(section: String, query: String, offset: Int): CatalogPage {
         val json = Http.getJson(origin, "/api/public/catalog?section=${Http.encode(section)}&q=${Http.encode(query)}&offset=$offset&limit=20")
-        val hero = json.optJSONObject("hero")?.let(::parseItem)
+        val hero = json.optJSONObject("hero")?.let { runCatching { parseItem(it) }.getOrNull() }
         val rowsArray = json.getJSONArray("rows")
         val rows = (0 until rowsArray.length()).map { index ->
             val row = rowsArray.getJSONObject(index)
             val items = row.getJSONArray("items")
-            CatalogRow(row.getString("title"), (0 until items.length()).map { parseItem(items.getJSONObject(it)) })
+            CatalogRow(row.getString("title"), (0 until items.length()).mapNotNull { runCatching { parseItem(items.getJSONObject(it)) }.getOrNull() })
         }
         return CatalogPage(hero, rows)
     }
@@ -80,7 +80,11 @@ class CatalogApi(private val origin: String) {
     private fun parseItem(item: JSONObject): CatalogItem = CatalogItem(
         id = item.getString("id"),
         title = item.getString("title"),
-        type = ContentType.valueOf(item.optString("type", "movie").uppercase()),
+        type = when (item.optString("type", item.optString("media_type", "movie")).lowercase()) {
+            "tv", "series", "show" -> ContentType.SERIES
+            "anime" -> ContentType.ANIME
+            else -> ContentType.MOVIE
+        },
         poster = item.optString("poster").ifBlank { null },
         backdrop = item.optString("backdrop").ifBlank { null },
         rating = item.optDouble("rating", 0.0),

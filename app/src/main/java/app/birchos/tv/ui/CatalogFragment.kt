@@ -182,8 +182,13 @@ class CatalogFragment : RowsSupportFragment() {
                     hasMore = added > 0
                     loadingMore = false
                 }
-            }.onFailure {
-                main.post { loadingMore = false }
+            }.onFailure { error ->
+                main.post {
+                    loadingMore = false
+                    if (isAdded && reset) android.widget.Toast.makeText(
+                        requireContext(), "Catalog error: ${error.message ?: error.javaClass.simpleName}", android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }
     }
