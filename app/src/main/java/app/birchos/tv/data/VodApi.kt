@@ -13,7 +13,8 @@ data class NativeVodStream(
     val label: String = "",
     val quality: String = "",
     val audioLang: String = "",
-    val subtitles: List<VodSubtitle> = emptyList()
+    val subtitles: List<VodSubtitle> = emptyList(),
+    val audioLanguages: List<String> = emptyList()
 )
 
 /** Parallel provider resolve — all available framextv movie_tv providers. */
@@ -37,7 +38,7 @@ object VodApi {
         "Archer Queen I"
     )
 
-    fun resolve(id: String, movie: Boolean): List<NativeVodStream> {
+    fun resolve(id: String, movie: Boolean, onUpdate: ((List<NativeVodStream>, Boolean) -> Unit)? = null): List<NativeVodStream> {
         val tasks = providers.map { provider ->
             Callable {
                 val found = mutableListOf<NativeVodStream>()
@@ -112,31 +113,71 @@ object VodApi {
                                 label = fullLabel,
                                 quality = quality,
                                 audioLang = langTag,
-                                subtitles = subs
+                                subtitles = subs,
+                                audioLanguages = AudioLanguages.advertised(row.optString("language"), row.optString("lang"), row.optString("audio"), row.optString("audioLang"), row.optString("languages"), row.optString("audioLanguages"), row.optString("label"), row.optString("server"))
                             )
                         )
-                        if (found.size >= 3) break
                     }
                 }
                 found
             }
         }
-        // Start playing as soon as one provider answers, then give the others a short grace period
-        val done = java.util.concurrent.ExecutorCompletionService<MutableList<NativeVodStream>>(pool)
-        val futures = tasks.map { done.submit(it) }
-        val streams = mutableListOf<NativeVodStream>()
-        var deadline = System.currentTimeMillis() + 12_000
+        return collect(tasks.map { task -> Callable<List<NativeVodStream>> { task.call() } }, onUpdate)
+    }
+
+    internal fun collect(tasks: List<Callable<List<NativeVodStream>>>, onUpdate: ((List<NativeVodStream>, Boolean) -> Unit)? = null): List<NativeVodStream> {
+        val done = java.util.concurrent.ExecutorCompletionService<List<NativeVodStream>>(pool)
+        val futures = tasks.map { done.submit(it) }.toMutableList()
+        val streams = linkedMapOf<String, NativeVodStream>()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         var left = futures.size
-        while (left > 0) {
-            val wait = deadline - System.currentTimeMillis()
-            if (wait <= 0) break
-            val future = done.poll(wait, TimeUnit.MILLISECONDS) ?: break
-            left--
-            val batch = runCatching { future.get() }.getOrNull().orEmpty()
-            if (batch.isNotEmpty() && streams.isEmpty()) deadline = minOf(deadline, System.currentTimeMillis() + 1_200)
-            streams.addAll(batch)
-        }
-        futures.forEach { it.cancel(true) }
-        return streams.distinctBy { it.url }
+        try {
+            while (left > 0) {
+                val wait = deadline - System.nanoTime()
+                if (wait <= 0) break
+                val future = done.poll(wait, TimeUnit.NANOSECONDS) ?: break
+                left--
+                val batch = runCatching { future.get() }.getOrNull().orEmpty()
+                val fresh = batch.filter { !streams.containsKey(it.url) }
+                batch.forEach { stream ->
+                    val previous = streams[stream.url]
+                    streams[stream.url] = if (previous == null) stream else stream.copy(
+                        audioLanguages = (previous.audioLanguages + stream.audioLanguages).distinct(),
+                        subtitles = (previous.subtitles + stream.subtitles).distinctBy { it.url }
+                    )
+                }
+                if (batch.isNotEmpty()) onUpdate?.invoke(streams.values.toList(), false)
+                fresh.filter { it.mimeType != "video/mp4" }.forEach { stream ->
+                    futures += done.submit(Callable<List<NativeVodStream>> {
+                        val languages = runCatching { playlistAudioLanguages(stream.url) }.getOrDefault(emptyList())
+                        listOf(stream.copy(audioLanguages = (stream.audioLanguages + languages).distinct()))
+                    })
+                    left++
+                }
+            }
+        } finally { futures.forEach { it.cancel(true) } }
+        val result = streams.values.toList()
+        onUpdate?.invoke(result, true)
+        return result
+    }
+
+    private fun playlistAudioLanguages(url: String): List<String> {
+        val connection = java.net.URL(EndpointPolicy.hls(url)).openConnection() as java.net.HttpURLConnection
+        connection.connectTimeout = 2_000
+        connection.readTimeout = 2_000
+        connection.setRequestProperty("Range", "bytes=0-131071")
+        try {
+            if (connection.responseCode !in 200..299) return emptyList()
+            return connection.inputStream.use { input ->
+                val bytes = ByteArray(131072)
+                var size = 0
+                while (size < bytes.size) {
+                    val count = input.read(bytes, size, bytes.size - size)
+                    if (count < 0) break
+                    size += count
+                }
+                AudioLanguages.playlistLanguages(String(bytes, 0, size, Charsets.UTF_8))
+            }
+        } finally { connection.disconnect() }
     }
 }

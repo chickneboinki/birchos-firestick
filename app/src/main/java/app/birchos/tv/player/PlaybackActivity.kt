@@ -38,12 +38,14 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import app.birchos.tv.EndpointPolicy
+import app.birchos.tv.data.AudioLanguages
 import app.birchos.tv.data.AnimeStreamApi
 import app.birchos.tv.data.AppPreferences
 import app.birchos.tv.data.ContentType
@@ -93,6 +95,11 @@ class PlaybackActivity : Activity() {
     private var embedFallback = false
     private var nativeStreams: List<NativeVodStream> = emptyList()
     private var nativeIndex = 0
+    @Volatile private var sourceGeneration = 0
+    private var selectedAudioLanguage: String? = null
+    private var switchingResumePosition: Long? = null
+    private var discoveryComplete = true
+    private var awaitingNativeSource = false
     private var embedList: List<Pair<String, String>> = emptyList()
     private var embedIndex = 0
     private var currentSubs: List<VodSubtitle> = emptyList()
@@ -395,6 +402,10 @@ class PlaybackActivity : Activity() {
         vodWebView?.stopLoading()
         vodWebView?.visibility = View.GONE
         playerView.visibility = View.VISIBLE
+        sourceGeneration++
+        selectedAudioLanguage = null
+        switchingResumePosition = null
+        awaitingNativeSource = false
         queueIndex++
         vodId = id
         titleText = title
@@ -520,21 +531,38 @@ class PlaybackActivity : Activity() {
 
     private fun audioRows(): List<MenuRow> {
         val rows = mutableListOf<MenuRow>()
-        tracksOf(C.TRACK_TYPE_AUDIO).forEach { t ->
-            rows += MenuRow(t.label, selected = t.selected) { selectTrack(C.TRACK_TYPE_AUDIO, t); menu.refresh() }
-        }
-        // Separate sub / dub streams (anime): switching reloads the stream
-        val current = nativeIndex - 1
-        nativeStreams.forEachIndexed { i, s ->
-            if (s.quality == "sub" || s.quality == "dub") {
-                rows += MenuRow(s.label.removePrefix("MegaPlay · "), selected = i == current) {
-                    AppPreferences.save(this, AppPreferences.load(this).copy(animeAudio = s.quality))
-                    nativeIndex = i
-                    menu.hide()
-                    startNextNative(titleText)
+        val tracks = tracksOf(C.TRACK_TYPE_AUDIO)
+        val known = tracks.groupBy { AudioLanguages.normalize(it.group.getTrackFormat(it.index).language.orEmpty()) }
+        val choices = AudioLanguages.choices(nativeStreams.map { stream ->
+            (stream.audioLanguages + AudioLanguages.advertised(stream.audioLang, stream.label) +
+                when (stream.quality) { "dub" -> listOf("en"); "sub" -> listOf("ja"); else -> emptyList() }).distinct()
+        })
+        (known.keys.filter { it.isNotBlank() } + choices.keys).distinct().forEach { tag ->
+            val embedded = known[tag].orEmpty()
+            rows += MenuRow(AudioLanguages.display(tag), selected = !embedFallback && embedded.any { it.selected }) {
+                selectedAudioLanguage = tag
+                val track = embedded.firstOrNull { it.selected } ?: embedded.firstOrNull()
+                if (track != null && !embedFallback) {
+                    selectTrack(C.TRACK_TYPE_AUDIO, track)
+                    menu.refresh()
+                } else {
+                    val index = AudioLanguages.preferredSource(choices[tag].orEmpty(), nativeIndex - 1)
+                    if (index != null) {
+                        val stream = nativeStreams[index]
+                        if (stream.quality in listOf("sub", "dub")) AppPreferences.save(this, AppPreferences.load(this).copy(animeAudio = stream.quality))
+                        val position = player?.currentPosition
+                        menu.hide()
+                        playNativeAt(index, position)
+                    }
                 }
             }
         }
+        known[""].orEmpty().forEach { t -> rows += MenuRow(t.label, selected = t.selected) {
+            selectedAudioLanguage = null
+            selectTrack(C.TRACK_TYPE_AUDIO, t)
+            menu.refresh()
+        } }
+        if (!discoveryComplete) rows += MenuRow("Finding more languages…") { }
         return rows
     }
 
@@ -543,9 +571,9 @@ class PlaybackActivity : Activity() {
         val current = nativeIndex - 1
         nativeStreams.forEachIndexed { i, s ->
             rows += MenuRow(s.label.ifBlank { "Source ${i + 1}" }, selected = !embedFallback && i == current) {
-                nativeIndex = i
+                val position = player?.currentPosition
                 menu.hide()
-                startNextNative(titleText)
+                playNativeAt(i, position)
             }
         }
         embedList.forEachIndexed { i, (name, _) ->
@@ -576,7 +604,7 @@ class PlaybackActivity : Activity() {
                 .distinct().forEach { q ->
                     rows += MenuRow(q) {
                         val idx = nativeStreams.indexOfFirst { it.quality == q || it.label.contains(q) }
-                        if (idx >= 0) { nativeIndex = idx; menu.hide(); startNextNative(titleText) }
+                        if (idx >= 0) { val position = player?.currentPosition; menu.hide(); playNativeAt(idx, position) }
                     }
                 }
         }
@@ -763,7 +791,27 @@ class PlaybackActivity : Activity() {
     }
 
     private fun playVod(id: String, type: ContentType, title: String) {
-        runOnUiThread { status.text = "Finding sources…" }
+        val generation = ++sourceGeneration
+        var published = false
+        fun publish(streams: List<NativeVodStream>, complete: Boolean) {
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != sourceGeneration || vodId != id) return@runOnUiThread
+                discoveryComplete = complete
+                nativeStreams = streams
+                if (!published && streams.isNotEmpty()) {
+                    published = true
+                    nativeIndex = 0
+                    embedIndex = 0
+                    startNextNative(title)
+                } else if (complete && !published) {
+                    published = true
+                    if (embedList.isNotEmpty()) openFallback(title) else status.text = "No streams for this title yet.\nPress Back."
+                }
+                if (awaitingNativeSource && (nativeIndex < nativeStreams.size || complete)) startNextNative(title)
+                if (menu.isShowing) menu.refresh()
+            }
+        }
+        runOnUiThread { discoveryComplete = false; status.text = "Finding sources…" }
         val prefs = AppPreferences.load(this)
         embedList = runCatching { EndpointPolicy.embeds(id, type == ContentType.MOVIE) }.getOrDefault(emptyList())
         // Anime: MegaPlay public endpoint first, existing resolver only if it 404s / returns nothing
@@ -780,7 +828,7 @@ class PlaybackActivity : Activity() {
                 Toast.makeText(this, "MegaPlay unavailable (${megaError ?: "no stream"}) - using backup sources", Toast.LENGTH_LONG).show()
             }
         }
-        val streams = if (megaplay.isNotEmpty()) megaplay else runCatching { VodApi.resolve(id, type == ContentType.MOVIE) }.getOrElse {
+        val streams = if (megaplay.isNotEmpty()) megaplay else runCatching { VodApi.resolve(id, type == ContentType.MOVIE) { found, complete -> publish(found, complete) } }.getOrElse {
             Log.e(TAG, "VodApi.resolve failed", it)
             emptyList()
         }
@@ -798,23 +846,33 @@ class PlaybackActivity : Activity() {
             }
         } else streams
 
-        runOnUiThread {
-            if (isFinishing) return@runOnUiThread
-            nativeStreams = ordered
-            nativeIndex = 0
-            embedIndex = 0
-            when {
-                ordered.isNotEmpty() -> startNextNative(title)
-                embedList.isNotEmpty() -> openFallback(title)
-                else -> status.text = "No streams for this title yet.\nPress Back."
-            }
-        }
+        // Keep stable source indices after the first published batch.
+        if (megaplay.isNotEmpty()) publish(ordered, true) else publish(streams, true)
+    }
+
+    private fun playNativeAt(index: Int, position: Long? = null) {
+        if (nativeStreams.getOrNull(index) == null) return
+        switchingResumePosition = position?.coerceAtLeast(0)
+        nativeIndex = index
+        startNextNative(titleText)
     }
 
     private fun startNextNative(title: String) {
-        val stream = nativeStreams.getOrNull(nativeIndex++)
-        if (stream == null) openFallback(title)
-        else {
+        val stream = nativeStreams.getOrNull(nativeIndex)
+        if (stream == null) {
+            if (!discoveryComplete) {
+                awaitingNativeSource = true
+                cancelStartupTimeout()
+                releasePlayerOnly()
+                status.visibility = View.VISIBLE
+                status.text = "Finding more sources…"
+            } else {
+                awaitingNativeSource = false
+                openFallback(title)
+            }
+        } else {
+            awaitingNativeSource = false
+            nativeIndex++
             currentSubs = stream.subtitles
             startHls(stream.url, emptyMap(), title, stream.mimeType)
         }
@@ -924,7 +982,11 @@ class PlaybackActivity : Activity() {
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(12_000)
                 .setReadTimeoutMs(15_000)
+            val loadControl = DefaultLoadControl.Builder().apply {
+                if (vodId != null) setBufferDurationsMs(25_000, 50_000, 1_000, 3_000)
+            }.build()
             val exo = ExoPlayer.Builder(this)
+                .setLoadControl(loadControl)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(http))
                 .build()
             player = exo
@@ -995,13 +1057,19 @@ class PlaybackActivity : Activity() {
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !tp.subtitlesEnabled)
                 .setPreferredTextLanguage(tp.subtitleLanguage)
                 .apply {
-                    if (vodType == ContentType.ANIME) setPreferredAudioLanguage(if (tp.animeAudio == "dub") "en" else "ja")
+                    if (selectedAudioLanguage != null) setPreferredAudioLanguage(selectedAudioLanguage)
+                    else if (vodType == ContentType.ANIME) setPreferredAudioLanguage(if (tp.animeAudio == "dub") "en" else "ja")
                 }
                 .build()
             applyCaptionStyle()
             exo.setMediaItem(mediaItemFor(url, mimeType))
+            val resumePosition = switchingResumePosition
+            switchingResumePosition = null
             val saved = WatchProgress.load(this).firstOrNull { it.id == vodId && it.type == vodType }
-            if (saved != null && saved.positionMs > 5_000 && saved.durationMs > 0 &&
+            if (resumePosition != null) {
+                exo.seekTo(resumePosition)
+                introSkipped = resumePosition >= tp.introSkipSeconds * 1000L
+            } else if (saved != null && saved.positionMs > 5_000 && saved.durationMs > 0 &&
                 saved.positionMs < saved.durationMs - maxOf(10_000L, tp.outroSkipSeconds * 1000L)
             ) {
                 exo.seekTo(saved.positionMs)
