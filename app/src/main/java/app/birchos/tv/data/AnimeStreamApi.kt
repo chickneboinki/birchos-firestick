@@ -51,6 +51,7 @@ object AnimeStreamApi {
                 mimeType = "application/x-mpegURL",
                 label = "MegaPlay · " + if (kind == "dub") "English Dub" else "Japanese Sub",
                 quality = kind,
+                audioLang = if (kind == "dub") "en" else "ja",
                 subtitles = subs
             )
         }

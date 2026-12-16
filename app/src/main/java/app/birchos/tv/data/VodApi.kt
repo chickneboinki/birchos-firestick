@@ -12,6 +12,7 @@ data class NativeVodStream(
     val mimeType: String,
     val label: String = "",
     val quality: String = "",
+    val audioLang: String = "",
     val subtitles: List<VodSubtitle> = emptyList()
 )
 
@@ -68,12 +69,49 @@ object VodApi {
                         if (runCatching { EndpointPolicy.hls(url) }.isFailure) continue
                         val quality = row.optString("quality").ifBlank { row.optString("label") }
                             .ifBlank { row.optString("server") }
+                        val audioLang = row.optString("language").ifBlank { row.optString("lang") }
+                            .ifBlank { row.optString("audio") }.ifBlank { row.optString("audioLang") }
+                            .ifBlank {
+                                val blob = "$quality ${row.optString("label")} ${row.optString("server")}"
+                                when {
+                                    Regex("\\b(hindi|hin|hind)\\b", RegexOption.IGNORE_CASE).containsMatchIn(blob) -> "hi"
+                                    Regex("\\b(english|eng)\\b", RegexOption.IGNORE_CASE).containsMatchIn(blob) -> "en"
+                                    Regex("\\b(spanish|esp|spa|es)\\b", RegexOption.IGNORE_CASE).containsMatchIn(blob) -> "es"
+                                    Regex("\\b(japanese|jpn|jp)\\b", RegexOption.IGNORE_CASE).containsMatchIn(blob) -> "ja"
+                                    Regex("\\b(tamil|tam)\\b", RegexOption.IGNORE_CASE).containsMatchIn(blob) -> "ta"
+                                    Regex("\\b(telugu|tel)\\b", RegexOption.IGNORE_CASE).containsMatchIn(blob) -> "te"
+                                    else -> ""
+                                }
+                            }.lowercase()
+                        val langTag = when (audioLang) {
+                            "hi", "hin", "hindi" -> "hi"
+                            "en", "eng", "english" -> "en"
+                            "es", "spa", "spanish" -> "es"
+                            "ja", "jpn", "jp", "japanese" -> "ja"
+                            "ta", "tam", "tamil" -> "ta"
+                            "te", "tel", "telugu" -> "te"
+                            else -> audioLang.take(8)
+                        }
+                        val displayLang = when (langTag) {
+                            "hi" -> "Hindi"
+                            "en" -> "English"
+                            "es" -> "Spanish"
+                            "ja" -> "Japanese"
+                            "ta" -> "Tamil"
+                            "te" -> "Telugu"
+                            "" -> ""
+                            else -> langTag
+                        }
+                        val baseLabel = listOf(provider, quality).filter { it.isNotBlank() }.joinToString(" · ")
+                        val fullLabel = if (displayLang.isNotBlank() && !baseLabel.contains(displayLang, true))
+                            "$baseLabel · $displayLang" else baseLabel
                         found.add(
                             NativeVodStream(
                                 url = url,
                                 mimeType = if (kind == "mp4") "video/mp4" else "application/x-mpegURL",
-                                label = listOf(provider, quality).filter { it.isNotBlank() }.joinToString(" · "),
+                                label = fullLabel,
                                 quality = quality,
+                                audioLang = langTag,
                                 subtitles = subs
                             )
                         )

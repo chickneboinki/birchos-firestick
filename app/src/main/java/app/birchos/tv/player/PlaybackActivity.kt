@@ -520,29 +520,151 @@ class PlaybackActivity : Activity() {
         val textOff = exo == null || exo.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
         val rows = mutableListOf<MenuRow>()
         rows += MenuRow("Off", selected = textOff) { setSubtitle(null); menu.refresh() }
+
+        // Tracks embedded in the current stream + external configs we attached
+        val seen = mutableSetOf<String>()
         tracksOf(C.TRACK_TYPE_TEXT).forEach { t ->
-            rows += MenuRow(t.label, selected = !textOff && t.selected) { setSubtitle(t); menu.refresh() }
+            val key = t.label.lowercase()
+            if (key !in seen) {
+                seen += key
+                rows += MenuRow(t.label, selected = !textOff && t.selected) {
+                    setSubtitle(t)
+                    menu.refresh()
+                }
+            }
         }
+
+        // If other sources advertise subtitles in preferred language, offer switching source
+        val prefer = AppPreferences.load(this).subtitleLanguage
+        if (prefer.isNotBlank()) {
+            nativeStreams.forEachIndexed { i, s ->
+                val match = s.subtitles.firstOrNull { sub ->
+                    sub.lang.equals(prefer, true) ||
+                        sub.label.contains(prefer, true) ||
+                        (prefer == "en" && Regex("eng|english", RegexOption.IGNORE_CASE).containsMatchIn(sub.label + sub.lang))
+                } ?: return@forEachIndexed
+                val label = "Source ${i + 1}: ${match.label.ifBlank { langDisplay(match.lang.ifBlank { prefer }) }}"
+                if (label.lowercase() in seen) return@forEachIndexed
+                seen += label.lowercase()
+                val currentIdx = (nativeIndex - 1).coerceAtLeast(0)
+                rows += MenuRow(label, selected = i == currentIdx && !textOff) {
+                    AppPreferences.save(this, AppPreferences.load(this).copy(subtitlesEnabled = true, subtitleLanguage = prefer))
+                    menu.hide()
+                    playNativeAt(i, titleText)
+                }
+            }
+        }
+
         rows += MenuRow("Caption style   ›") { captionStyleOpen = true; menu.refresh(resetFocus = true) }
         return rows
     }
 
+    private fun streamLang(s: app.birchos.tv.data.NativeVodStream): String {
+        if (s.audioLang.isNotBlank()) return s.audioLang.lowercase()
+        if (s.quality == "dub") return "en"
+        if (s.quality == "sub") return "ja"
+        val label = s.label
+        return when {
+            Regex("hindi|\\bhin\\b|hind|bollywood", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "hi"
+            Regex("\\beng\\b|english|eng[-_ ]?dub", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "en"
+            Regex("japanese|\\bjpn\\b|\\bjp\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "ja"
+            Regex("tamil|\\btam\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "ta"
+            Regex("telugu|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "te"
+            Regex("spanish|\\besp\\b|\\bes\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "es"
+            else -> ""
+        }
+    }
+
+    private fun langDisplay(code: String): String = when (code.lowercase()) {
+        "en" -> "English"
+        "hi" -> "Hindi"
+        "ja" -> "Japanese"
+        "es" -> "Spanish"
+        "ta" -> "Tamil"
+        "te" -> "Telugu"
+        "fr" -> "French"
+        "de" -> "German"
+        "pt" -> "Portuguese"
+        "ko" -> "Korean"
+        "zh" -> "Chinese"
+        "ar" -> "Arabic"
+        "ru" -> "Russian"
+        "sub" -> "Japanese Sub"
+        "dub" -> "English Dub"
+        else -> code.ifBlank { "Unknown" }
+    }
+
+    /** Play a specific native stream index (resets the sequential cursor). */
+    private fun playNativeAt(index: Int, title: String) {
+        if (index !in nativeStreams.indices) return
+        nativeIndex = index
+        embedFallback = false
+        cancelStartupTimeout()
+        val stream = nativeStreams[index]
+        nativeIndex = index + 1
+        currentSubs = stream.subtitles
+        startHls(stream.url, emptyMap(), title, stream.mimeType)
+    }
+
     private fun audioRows(): List<MenuRow> {
         val rows = mutableListOf<MenuRow>()
-        tracksOf(C.TRACK_TYPE_AUDIO).forEach { t ->
-            rows += MenuRow(t.label, selected = t.selected) { selectTrack(C.TRACK_TYPE_AUDIO, t); menu.refresh() }
+        val currentIdx = (nativeIndex - 1).coerceAtLeast(0)
+        val currentStream = nativeStreams.getOrNull(currentIdx)
+
+        // 1) In-stream multi-audio tracks (when the current HLS has several)
+        val inStream = tracksOf(C.TRACK_TYPE_AUDIO)
+        inStream.forEach { t ->
+            rows += MenuRow(t.label, selected = t.selected) {
+                selectTrack(C.TRACK_TYPE_AUDIO, t)
+                menu.refresh()
+            }
         }
-        // Separate sub / dub streams (anime): switching reloads the stream
-        val current = nativeIndex - 1
-        nativeStreams.forEachIndexed { i, s ->
-            if (s.quality == "sub" || s.quality == "dub") {
-                rows += MenuRow(s.label.removePrefix("MegaPlay · "), selected = i == current) {
+
+        // 2) Anime explicit Sub / Dub sources (reload stream)
+        val animeKinds = nativeStreams.mapIndexedNotNull { i, s ->
+            if (s.quality == "sub" || s.quality == "dub") i to s else null
+        }
+        if (animeKinds.isNotEmpty()) {
+            animeKinds.forEach { (i, s) ->
+                val name = s.label.removePrefix("MegaPlay · ").ifBlank {
+                    if (s.quality == "dub") "English Dub" else "Japanese Sub"
+                }
+                rows += MenuRow(name, selected = i == currentIdx) {
                     AppPreferences.save(this, AppPreferences.load(this).copy(animeAudio = s.quality))
-                    nativeIndex = i
                     menu.hide()
-                    startNextNative(titleText)
+                    playNativeAt(i, titleText)
                 }
             }
+        }
+
+        // 3) Languages available across all sources (movies/TV + anything with audioLang)
+        val byLang = linkedMapOf<String, Int>() // lang -> first stream index
+        nativeStreams.forEachIndexed { i, s ->
+            val lang = streamLang(s)
+            if (lang.isNotBlank() && lang !in byLang) byLang[lang] = i
+        }
+        // Prefer showing English / Hindi etc. even when only inferred
+        if (byLang.isNotEmpty() && animeKinds.isEmpty()) {
+            val currentLang = currentStream?.let { streamLang(it) }.orEmpty()
+            byLang.entries.sortedBy { (code, _) ->
+                when (code) {
+                    "en" -> 0; "hi" -> 1; "ja" -> 2; else -> 10
+                }
+            }.forEach { (code, idx) ->
+                val selected = code == currentLang || (inStream.isEmpty() && idx == currentIdx)
+                rows += MenuRow(langDisplay(code), selected = selected) {
+                    val prefs = AppPreferences.load(this)
+                    if (code in listOf("en", "hi", "es", "ja", "fr", "de", "pt", "ko", "zh", "ar", "ru")) {
+                        AppPreferences.save(this, prefs.copy(audioLanguage = code))
+                    }
+                    menu.hide()
+                    playNativeAt(idx, titleText)
+                }
+            }
+        }
+
+        if (rows.isEmpty()) {
+            rows += MenuRow("No alternate audio", selected = true) {}
         }
         return rows
     }
@@ -552,9 +674,8 @@ class PlaybackActivity : Activity() {
         val current = nativeIndex - 1
         nativeStreams.forEachIndexed { i, s ->
             rows += MenuRow(s.label.ifBlank { "Source ${i + 1}" }, selected = !embedFallback && i == current) {
-                nativeIndex = i
                 menu.hide()
-                startNextNative(titleText)
+                playNativeAt(i, titleText)
             }
         }
         embedList.forEachIndexed { i, (name, _) ->
@@ -585,7 +706,7 @@ class PlaybackActivity : Activity() {
                 .distinct().forEach { q ->
                     rows += MenuRow(q) {
                         val idx = nativeStreams.indexOfFirst { it.quality == q || it.label.contains(q) }
-                        if (idx >= 0) { nativeIndex = idx; menu.hide(); startNextNative(titleText) }
+                        if (idx >= 0) { menu.hide(); playNativeAt(idx, titleText) }
                     }
                 }
         }
@@ -804,29 +925,39 @@ class PlaybackActivity : Activity() {
             Log.e(TAG, "VodApi.resolve failed", it)
             emptyList()
         }
-        // Prefer preferred audio language; demote Hindi/Tamil/Telugu labelled sources
-        // so English movies do not start on an Indian-language stream when better options exist.
+        // Order sources by preferred language. Anime sub/dub is honored first.
+        // Movies/TV: prefer English (or Settings audio language) and demote Hindi-only sources.
         val ordered = streams.sortedByDescending { s ->
             val label = s.label
-            val isIndic = Regex("hindi|tamil|telugu|\\bhin\\b|\\btam\\b|\\btel\\b|hind|bollywood", RegexOption.IGNORE_CASE)
-                .containsMatchIn(label)
-            val isEng = Regex("\\beng\\b|english|eng[-_ ]?audio|eng[-_ ]?dub", RegexOption.IGNORE_CASE)
-                .containsMatchIn(label)
+            val lang = s.audioLang.ifBlank {
+                when {
+                    Regex("hindi|\\bhin\\b|hind|bollywood", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "hi"
+                    Regex("\\beng\\b|english|eng[-_ ]?audio|eng[-_ ]?dub", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "en"
+                    Regex("japanese|\\bjpn\\b|\\bjp\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "ja"
+                    Regex("tamil|\\btam\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "ta"
+                    Regex("telugu|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "te"
+                    else -> ""
+                }
+            }
+            val isIndic = lang in setOf("hi", "ta", "te") ||
+                Regex("hindi|tamil|telugu|\\bhin\\b|\\btam\\b|\\btel\\b|bollywood", RegexOption.IGNORE_CASE).containsMatchIn(label)
+            val isEng = lang == "en" ||
+                Regex("\\beng\\b|english|eng[-_ ]?dub", RegexOption.IGNORE_CASE).containsMatchIn(label)
             when {
-                type == ContentType.ANIME && megaplay.isEmpty() -> {
+                type == ContentType.ANIME -> {
                     val prefer = prefs.animeAudio // "sub" or "dub"
                     when {
+                        s.quality == prefer -> 5
+                        prefer == "dub" && (s.quality == "dub" || isEng) -> 4
+                        prefer == "sub" && (s.quality == "sub" || lang == "ja") -> 4
                         isIndic -> -3
-                        label.contains(prefer, true) -> 2
-                        prefer == "dub" && isEng -> 1
-                        prefer == "sub" && label.contains("jpn", true) -> 1
                         else -> 0
                     }
                 }
-                // Movies / TV
-                prefs.audioLanguage == "hi" -> if (isIndic) 2 else if (isEng) -1 else 0
+                prefs.audioLanguage == "hi" -> if (isIndic) 3 else if (isEng) -1 else 0
+                isEng && (prefs.audioLanguage == "en" || prefs.audioLanguage == "original" || prefs.audioLanguage.isBlank()) -> 4
                 isIndic && (prefs.audioLanguage == "en" || prefs.audioLanguage == "original" || prefs.audioLanguage.isBlank()) -> -3
-                isEng -> 2
+                prefs.audioLanguage.isNotBlank() && prefs.audioLanguage != "original" && lang == prefs.audioLanguage -> 3
                 else -> 0
             }
         }
