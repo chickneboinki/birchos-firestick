@@ -804,19 +804,32 @@ class PlaybackActivity : Activity() {
             Log.e(TAG, "VodApi.resolve failed", it)
             emptyList()
         }
-        // Prefer dub/sub labels for anime based on Settings
-        val ordered = if (type == ContentType.ANIME && megaplay.isEmpty()) {
-            val prefer = prefs.animeAudio // "sub" or "dub"
-            streams.sortedByDescending { s ->
-                when {
-                    Regex("hindi|tamil|telugu|\\bhin\\b|\\btam\\b|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(s.label) -> -3
-                    s.label.contains(prefer, true) -> 2
-                    prefer == "dub" && s.label.contains("eng", true) -> 1
-                    prefer == "sub" && s.label.contains("jpn", true) -> 1
-                    else -> 0
+        // Prefer preferred audio language; demote Hindi/Tamil/Telugu labelled sources
+        // so English movies do not start on an Indian-language stream when better options exist.
+        val ordered = streams.sortedByDescending { s ->
+            val label = s.label
+            val isIndic = Regex("hindi|tamil|telugu|\\bhin\\b|\\btam\\b|\\btel\\b|hind|bollywood", RegexOption.IGNORE_CASE)
+                .containsMatchIn(label)
+            val isEng = Regex("\\beng\\b|english|eng[-_ ]?audio|eng[-_ ]?dub", RegexOption.IGNORE_CASE)
+                .containsMatchIn(label)
+            when {
+                type == ContentType.ANIME && megaplay.isEmpty() -> {
+                    val prefer = prefs.animeAudio // "sub" or "dub"
+                    when {
+                        isIndic -> -3
+                        label.contains(prefer, true) -> 2
+                        prefer == "dub" && isEng -> 1
+                        prefer == "sub" && label.contains("jpn", true) -> 1
+                        else -> 0
+                    }
                 }
+                // Movies / TV
+                prefs.audioLanguage == "hi" -> if (isIndic) 2 else if (isEng) -1 else 0
+                isIndic && (prefs.audioLanguage == "en" || prefs.audioLanguage == "original" || prefs.audioLanguage.isBlank()) -> -3
+                isEng -> 2
+                else -> 0
             }
-        } else streams
+        }
 
         runOnUiThread {
             if (isFinishing) return@runOnUiThread
@@ -1020,7 +1033,17 @@ class PlaybackActivity : Activity() {
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !tp.subtitlesEnabled)
                 .setPreferredTextLanguage(tp.subtitleLanguage)
                 .apply {
-                    if (vodType == ContentType.ANIME) setPreferredAudioLanguage(if (tp.animeAudio == "dub") "en" else "ja")
+                    // Always prefer an audio language so multi-audio streams (common on
+                    // framextv providers) do not default to Hindi when English exists.
+                    when {
+                        vodType == ContentType.ANIME ->
+                            setPreferredAudioLanguage(if (tp.animeAudio == "dub") "en" else "ja")
+                        tp.audioLanguage.isNotBlank() && tp.audioLanguage != "original" ->
+                            setPreferredAudioLanguage(tp.audioLanguage)
+                        else ->
+                            // "original" / unset → prefer English for typical Western catalogue
+                            setPreferredAudioLanguage("en")
+                    }
                 }
                 .build()
             applyCaptionStyle()
