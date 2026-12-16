@@ -83,19 +83,22 @@ object VodApi {
                 found
             }
         }
-        val futures = tasks.map { pool.submit(it) }
+        // Start playing as soon as one provider answers, then give the others a short grace period
+        val done = java.util.concurrent.ExecutorCompletionService<MutableList<NativeVodStream>>(pool)
+        val futures = tasks.map { done.submit(it) }
         val streams = mutableListOf<NativeVodStream>()
-        for (future in futures) {
-            runCatching {
-                val batch = future.get(12, TimeUnit.SECONDS)
-                streams.addAll(batch)
-            }
-            if (streams.size >= 8) break
+        var deadline = System.currentTimeMillis() + 12_000
+        var left = futures.size
+        while (left > 0) {
+            val wait = deadline - System.currentTimeMillis()
+            if (wait <= 0) break
+            val future = done.poll(wait, TimeUnit.MILLISECONDS) ?: break
+            left--
+            val batch = runCatching { future.get() }.getOrNull().orEmpty()
+            if (batch.isNotEmpty() && streams.isEmpty()) deadline = minOf(deadline, System.currentTimeMillis() + 1_200)
+            streams.addAll(batch)
         }
-        for (future in futures) {
-            if (!future.isDone) future.cancel(true)
-            else runCatching { streams.addAll(future.get()) }
-        }
+        futures.forEach { it.cancel(true) }
         return streams.distinctBy { it.url }
     }
 }

@@ -103,6 +103,8 @@ class PlaybackActivity : Activity() {
     private var isPaused = false
     private var introSkipped = false
     private var outroHandled = false
+    private var liveId: String? = null
+    private var liveOverlay: LiveOverlay? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -129,6 +131,13 @@ class PlaybackActivity : Activity() {
                 nextEpisodeTitle = queueTitles.getOrNull(1)
             }
             titleLabel.text = titleText
+            if (!liveChannelId.isNullOrBlank()) {
+                liveId = liveChannelId
+                titleLabel.visibility = View.GONE
+                controls.visibility = View.GONE
+                liveOverlay = LiveOverlay(this, root) { channel -> tuneLive(channel.id, channel.name) }
+                liveOverlay?.show(liveChannelId, titleText)
+            }
             btnNextEp.visibility = if (nextEpisodeId.isNullOrBlank()) View.GONE else View.VISIBLE
 
             if (liveChannelId.isNullOrBlank() && vodId.isNullOrBlank()) {
@@ -428,7 +437,7 @@ class PlaybackActivity : Activity() {
     }
 
     private fun updateTitleVisibility() {
-        titleLabel.visibility = View.VISIBLE
+        titleLabel.visibility = if (liveId == null) View.VISIBLE else View.GONE
     }
 
     // ---------- Custom Netflix-style menu (no system dialogs) ----------
@@ -654,6 +663,7 @@ class PlaybackActivity : Activity() {
     }
 
     private fun showControls() {
+        if (liveId != null) return
         if (menu.isShowing) return
         controlsVisible = true
         controls.animate().cancel()
@@ -742,6 +752,7 @@ class PlaybackActivity : Activity() {
                         if (prefs.autoNextEpisode && !nextEpisodeId.isNullOrBlank()) {
                             Toast.makeText(this@PlaybackActivity, "Next episode…", Toast.LENGTH_SHORT).show()
                             playNextEpisode()
+                            return // stop this ticker; the next episode starts its own
                         } else if (!nextEpisodeId.isNullOrBlank()) {
                             showControls()
                             btnNextEp.requestFocus()
@@ -755,9 +766,19 @@ class PlaybackActivity : Activity() {
         main.post(tick)
     }
 
+    private fun tuneLive(channelId: String, title: String) {
+        liveId = channelId
+        titleText = title
+        releasePlayerOnly()
+        status.visibility = View.VISIBLE
+        status.text = "Tuning…"
+        liveOverlay?.show(channelId, title)
+        Session.worker.execute { playLive(channelId, title) }
+    }
+
     private fun playLive(channelId: String, title: String) {
         runCatching { Session.tvApi.stream(channelId) }
-            .onSuccess { stream -> runOnUiThread { startHls(stream.url, stream.headers, title) } }
+            .onSuccess { stream -> runOnUiThread { if (liveId == channelId) startHls(stream.url, stream.headers, title) } }
             .onFailure { error -> runOnUiThread { status.text = error.message ?: "Stream unavailable" } }
     }
 
@@ -828,6 +849,7 @@ class PlaybackActivity : Activity() {
         cancelStartupTimeout()
         releasePlayerOnly()
         embedFallback = true
+        Toast.makeText(this, "Backup player: auto skip and next episode don't work here", Toast.LENGTH_LONG).show()
         if (forceIndex != null) embedIndex = forceIndex
         val next = embedList.getOrNull(embedIndex++)
         if (next == null) {
@@ -922,7 +944,12 @@ class PlaybackActivity : Activity() {
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(12_000)
                 .setReadTimeoutMs(15_000)
+            // Start quickly, keep a large cushion, and refill more before resuming after a stall
+            val load = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(30_000, 90_000, 1_500, 4_000)
+                .build()
             val exo = ExoPlayer.Builder(this)
+                .setLoadControl(load)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(http))
                 .build()
             player = exo
@@ -953,7 +980,7 @@ class PlaybackActivity : Activity() {
                             btnPlay.text = "❚❚"
                             updateTitleVisibility()
                             val prefs = AppPreferences.load(this@PlaybackActivity)
-                            if (prefs.skipIntro && !introSkipped && vodId != null && exo.currentPosition < 5_000) {
+                            if (prefs.skipIntro && !introSkipped && vodId != null && exo.currentPosition < prefs.introSkipSeconds * 1000L) {
                                 // Auto-skip the intro once per episode (skip length is set in Settings)
                                 val target = prefs.introSkipSeconds * 1000L
                                 if (exo.duration == C.TIME_UNSET || exo.duration > target * 3) {
@@ -1000,10 +1027,10 @@ class PlaybackActivity : Activity() {
             exo.setMediaItem(mediaItemFor(url, mimeType))
             val saved = WatchProgress.load(this).firstOrNull { it.id == vodId && it.type == vodType }
             if (saved != null && saved.positionMs > 5_000 && saved.durationMs > 0 &&
-                saved.positionMs < saved.durationMs - 10_000
+                saved.positionMs < saved.durationMs - maxOf(10_000L, tp.outroSkipSeconds * 1000L)
             ) {
                 exo.seekTo(saved.positionMs)
-                introSkipped = true
+                introSkipped = saved.positionMs >= tp.introSkipSeconds * 1000L
             }
             val timeout = Runnable {
                 if (vodId != null && player === exo && exo.playbackState != Player.STATE_READY) {
@@ -1062,6 +1089,7 @@ class PlaybackActivity : Activity() {
             }
             return super.dispatchKeyEvent(event)
         }
+        liveOverlay?.let { if (it.handleKey(event)) return true else if (it.isShowing) return super.dispatchKeyEvent(event) }
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 // Seek only when chrome is HIDDEN — when chrome is up, let focus move left/right
@@ -1157,6 +1185,7 @@ class PlaybackActivity : Activity() {
         if (released) return
         released = true
         cancelHide()
+        liveOverlay?.release()
         releasePlayerOnly()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }

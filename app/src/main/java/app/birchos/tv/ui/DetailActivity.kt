@@ -121,8 +121,8 @@ class DetailActivity : Activity() {
                 true
             } else false
         }
-        watch.requestFocus()
         Glow.attach(watch, 14)
+        watch.requestFocus()
 
         bindToggles(info.seasons.isNotEmpty())
 

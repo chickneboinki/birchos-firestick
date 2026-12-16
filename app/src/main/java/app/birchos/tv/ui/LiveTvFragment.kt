@@ -112,12 +112,15 @@ class LiveTvFragment(private val sports: Boolean = false) : Fragment(R.layout.fr
         }
         v.findViewById<TextView>(R.id.guide_title).text = p?.title ?: ch.name
         val now = System.currentTimeMillis()
+        @Suppress("NAME_SHADOWING")
+        val p = p ?: epg[ch.id]?.firstOrNull { it.start <= now && it.end > now }
         val live = p == null || (p.start <= now && p.end > now)
         v.findViewById<TextView>(R.id.guide_sub).text =
             if (p != null) "${ch.name}  ·  ${timeFmt.format(Date(p.start))} – ${timeFmt.format(Date(p.end))}" else ch.name
         val chips = v.findViewById<LinearLayout>(R.id.guide_chips)
         chips.removeAllViews()
         if (live) chips.addView(chip("LIVE", 0xFFE03A3A.toInt(), Color.WHITE))
+        if (live && p != null) chips.addView(chip("${(p.end - now) / 60_000} min left", 0xFF353A42.toInt(), Color.WHITE))
         if (ch.category.isNotBlank()) chips.addView(chip(ch.category, 0xFF3A3470.toInt(), Color.WHITE))
         v.findViewById<TextView>(R.id.guide_desc).text = ch.availability.ifBlank { "Live broadcast" }
     }
@@ -146,23 +149,33 @@ class LiveTvFragment(private val sports: Boolean = false) : Fragment(R.layout.fr
             for (i in 0 until box.childCount) {
                 val tv = box.getChildAt(i) as TextView
                 val sel = names[i] == category
-                tv.setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
-                tv.setTextColor(if (sel) Color.WHITE else 0xFFA8A4BC.toInt())
+                paintPill(tv, sel, tv.isFocused)
             }
         }
         names.forEach { name ->
             box.addView(TextView(requireContext()).apply {
                 text = if (name == "All") "All Channels" else name
-                textSize = 16f
+                textSize = 14f
                 isFocusable = true
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                setOnFocusChangeListener { v, has ->
-                    v.setBackgroundColor(if (has) 0x33FFFFFF else Color.TRANSPARENT)
-                }
+                setPadding(dp(18), dp(7), dp(18), dp(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(10) }
+                setOnFocusChangeListener { v, has -> paintPill(v as TextView, name == category, has) }
                 setOnClickListener { category = name; restyle(); load(view, reset = true) }
             })
         }
         restyle()
+    }
+
+    private fun paintPill(tv: TextView, selected: Boolean, focused: Boolean) {
+        val filled = selected || focused
+        tv.setTextColor(if (filled) 0xFF14171C.toInt() else Color.WHITE)
+        tv.background = GradientDrawable().apply {
+            cornerRadius = dp(40f).toFloat()
+            setColor(if (focused) 0xFFE8C15A.toInt() else if (selected) 0xFFF2F2F2.toInt() else Color.TRANSPARENT)
+            setStroke(dp(1), 0xFFB9BEC6.toInt())
+        }
     }
 
     // ---------- data ----------
@@ -302,7 +315,7 @@ class LiveTvFragment(private val sports: Boolean = false) : Fragment(R.layout.fr
             val airing = p == null || (p.start <= now && p.end > now)
             val leftPx = dp(offsetMs / 60_000f * DP_PER_MIN)
             val widthPx = (dp(lengthMs / 60_000f * DP_PER_MIN) - dp(4)).coerceAtLeast(dp(36))
-            val base = if (airing) 0xFF4A3F8C.toInt() else 0xFF31295F.toInt()
+            val base = if (airing) 0xFF4B515A.toInt() else 0xFF353A42.toInt()
             return TextView(requireContext()).apply {
                 text = title
                 setTextColor(Color.WHITE)
@@ -315,8 +328,8 @@ class LiveTvFragment(private val sports: Boolean = false) : Fragment(R.layout.fr
                 background = cellBg(base, false)
                 layoutParams = FrameLayout.LayoutParams(widthPx, dp(ROW_H)).apply { leftMargin = leftPx }
                 setOnFocusChangeListener { v, has ->
-                    v.background = cellBg(if (has) 0xFFE3DCFF.toInt() else base, has)
-                    (v as TextView).setTextColor(if (has) 0xFF1B1536.toInt() else Color.WHITE)
+                    v.background = cellBg(if (has) 0xFFF2F2F2.toInt() else base, has)
+                    (v as TextView).setTextColor(if (has) 0xFF14171C.toInt() else Color.WHITE)
                     pop(v, has)
                     if (has) showProgram(ch, p)
                 }
@@ -340,7 +353,7 @@ class LiveTvFragment(private val sports: Boolean = false) : Fragment(R.layout.fr
     companion object {
         private const val ROW_H = 60
         private const val CHAN_W = 118
-        private const val DP_PER_MIN = 5       // 30 minutes = 150dp
+        private const val DP_PER_MIN = 6       // 30 minutes = 180dp
         private const val WINDOW_MIN = 120     // 2 hour visible window
     }
 }

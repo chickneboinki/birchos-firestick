@@ -9,6 +9,19 @@
     android:paddingStart="24dp"
     android:paddingEnd="24dp">
 
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/guide_cats"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:padding="4dp" />
+    </HorizontalScrollView>
+
     <!-- Detail header: what is focused in the guide -->
     <LinearLayout
         android:layout_width="match_parent"
@@ -90,14 +103,6 @@
         android:layout_weight="1"
         android:layout_marginTop="8dp"
         android:orientation="horizontal">
-
-        <!-- Category column -->
-        <LinearLayout
-            android:id="@+id/guide_cats"
-            android:layout_width="150dp"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:paddingTop="34dp" />
 
         <LinearLayout
             android:layout_width="0dp"
