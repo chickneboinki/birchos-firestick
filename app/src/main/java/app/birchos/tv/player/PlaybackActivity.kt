@@ -103,8 +103,6 @@ class PlaybackActivity : Activity() {
     private var isPaused = false
     private var introSkipped = false
     private var outroHandled = false
-    private var liveId: String? = null
-    private var liveOverlay: LiveOverlay? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,13 +129,6 @@ class PlaybackActivity : Activity() {
                 nextEpisodeTitle = queueTitles.getOrNull(1)
             }
             titleLabel.text = titleText
-            if (!liveChannelId.isNullOrBlank()) {
-                liveId = liveChannelId
-                titleLabel.visibility = View.GONE
-                controls.visibility = View.GONE
-                liveOverlay = LiveOverlay(this, root) { channel -> tuneLive(channel.id, channel.name) }
-                liveOverlay?.show(liveChannelId, titleText)
-            }
             btnNextEp.visibility = if (nextEpisodeId.isNullOrBlank()) View.GONE else View.VISIBLE
 
             if (liveChannelId.isNullOrBlank() && vodId.isNullOrBlank()) {
@@ -437,7 +428,7 @@ class PlaybackActivity : Activity() {
     }
 
     private fun updateTitleVisibility() {
-        titleLabel.visibility = if (liveId == null) View.VISIBLE else View.GONE
+        titleLabel.visibility = View.VISIBLE
     }
 
     // ---------- Custom Netflix-style menu (no system dialogs) ----------
@@ -520,151 +511,29 @@ class PlaybackActivity : Activity() {
         val textOff = exo == null || exo.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
         val rows = mutableListOf<MenuRow>()
         rows += MenuRow("Off", selected = textOff) { setSubtitle(null); menu.refresh() }
-
-        // Tracks embedded in the current stream + external configs we attached
-        val seen = mutableSetOf<String>()
         tracksOf(C.TRACK_TYPE_TEXT).forEach { t ->
-            val key = t.label.lowercase()
-            if (key !in seen) {
-                seen += key
-                rows += MenuRow(t.label, selected = !textOff && t.selected) {
-                    setSubtitle(t)
-                    menu.refresh()
-                }
-            }
+            rows += MenuRow(t.label, selected = !textOff && t.selected) { setSubtitle(t); menu.refresh() }
         }
-
-        // If other sources advertise subtitles in preferred language, offer switching source
-        val prefer = AppPreferences.load(this).subtitleLanguage
-        if (prefer.isNotBlank()) {
-            nativeStreams.forEachIndexed { i, s ->
-                val match = s.subtitles.firstOrNull { sub ->
-                    sub.lang.equals(prefer, true) ||
-                        sub.label.contains(prefer, true) ||
-                        (prefer == "en" && Regex("eng|english", RegexOption.IGNORE_CASE).containsMatchIn(sub.label + sub.lang))
-                } ?: return@forEachIndexed
-                val label = "Source ${i + 1}: ${match.label.ifBlank { langDisplay(match.lang.ifBlank { prefer }) }}"
-                if (label.lowercase() in seen) return@forEachIndexed
-                seen += label.lowercase()
-                val currentIdx = (nativeIndex - 1).coerceAtLeast(0)
-                rows += MenuRow(label, selected = i == currentIdx && !textOff) {
-                    AppPreferences.save(this, AppPreferences.load(this).copy(subtitlesEnabled = true, subtitleLanguage = prefer))
-                    menu.hide()
-                    playNativeAt(i, titleText)
-                }
-            }
-        }
-
         rows += MenuRow("Caption style   ›") { captionStyleOpen = true; menu.refresh(resetFocus = true) }
         return rows
     }
 
-    private fun streamLang(s: app.birchos.tv.data.NativeVodStream): String {
-        if (s.audioLang.isNotBlank()) return s.audioLang.lowercase()
-        if (s.quality == "dub") return "en"
-        if (s.quality == "sub") return "ja"
-        val label = s.label
-        return when {
-            Regex("hindi|\\bhin\\b|hind|bollywood", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "hi"
-            Regex("\\beng\\b|english|eng[-_ ]?dub", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "en"
-            Regex("japanese|\\bjpn\\b|\\bjp\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "ja"
-            Regex("tamil|\\btam\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "ta"
-            Regex("telugu|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "te"
-            Regex("spanish|\\besp\\b|\\bes\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "es"
-            else -> ""
-        }
-    }
-
-    private fun langDisplay(code: String): String = when (code.lowercase()) {
-        "en" -> "English"
-        "hi" -> "Hindi"
-        "ja" -> "Japanese"
-        "es" -> "Spanish"
-        "ta" -> "Tamil"
-        "te" -> "Telugu"
-        "fr" -> "French"
-        "de" -> "German"
-        "pt" -> "Portuguese"
-        "ko" -> "Korean"
-        "zh" -> "Chinese"
-        "ar" -> "Arabic"
-        "ru" -> "Russian"
-        "sub" -> "Japanese Sub"
-        "dub" -> "English Dub"
-        else -> code.ifBlank { "Unknown" }
-    }
-
-    /** Play a specific native stream index (resets the sequential cursor). */
-    private fun playNativeAt(index: Int, title: String) {
-        if (index !in nativeStreams.indices) return
-        nativeIndex = index
-        embedFallback = false
-        cancelStartupTimeout()
-        val stream = nativeStreams[index]
-        nativeIndex = index + 1
-        currentSubs = stream.subtitles
-        startHls(stream.url, emptyMap(), title, stream.mimeType)
-    }
-
     private fun audioRows(): List<MenuRow> {
         val rows = mutableListOf<MenuRow>()
-        val currentIdx = (nativeIndex - 1).coerceAtLeast(0)
-        val currentStream = nativeStreams.getOrNull(currentIdx)
-
-        // 1) In-stream multi-audio tracks (when the current HLS has several)
-        val inStream = tracksOf(C.TRACK_TYPE_AUDIO)
-        inStream.forEach { t ->
-            rows += MenuRow(t.label, selected = t.selected) {
-                selectTrack(C.TRACK_TYPE_AUDIO, t)
-                menu.refresh()
-            }
+        tracksOf(C.TRACK_TYPE_AUDIO).forEach { t ->
+            rows += MenuRow(t.label, selected = t.selected) { selectTrack(C.TRACK_TYPE_AUDIO, t); menu.refresh() }
         }
-
-        // 2) Anime explicit Sub / Dub sources (reload stream)
-        val animeKinds = nativeStreams.mapIndexedNotNull { i, s ->
-            if (s.quality == "sub" || s.quality == "dub") i to s else null
-        }
-        if (animeKinds.isNotEmpty()) {
-            animeKinds.forEach { (i, s) ->
-                val name = s.label.removePrefix("MegaPlay · ").ifBlank {
-                    if (s.quality == "dub") "English Dub" else "Japanese Sub"
-                }
-                rows += MenuRow(name, selected = i == currentIdx) {
-                    AppPreferences.save(this, AppPreferences.load(this).copy(animeAudio = s.quality))
-                    menu.hide()
-                    playNativeAt(i, titleText)
-                }
-            }
-        }
-
-        // 3) Languages available across all sources (movies/TV + anything with audioLang)
-        val byLang = linkedMapOf<String, Int>() // lang -> first stream index
+        // Separate sub / dub streams (anime): switching reloads the stream
+        val current = nativeIndex - 1
         nativeStreams.forEachIndexed { i, s ->
-            val lang = streamLang(s)
-            if (lang.isNotBlank() && lang !in byLang) byLang[lang] = i
-        }
-        // Prefer showing English / Hindi etc. even when only inferred
-        if (byLang.isNotEmpty() && animeKinds.isEmpty()) {
-            val currentLang = currentStream?.let { streamLang(it) }.orEmpty()
-            byLang.entries.sortedBy { (code, _) ->
-                when (code) {
-                    "en" -> 0; "hi" -> 1; "ja" -> 2; else -> 10
-                }
-            }.forEach { (code, idx) ->
-                val selected = code == currentLang || (inStream.isEmpty() && idx == currentIdx)
-                rows += MenuRow(langDisplay(code), selected = selected) {
-                    val prefs = AppPreferences.load(this)
-                    if (code in listOf("en", "hi", "es", "ja", "fr", "de", "pt", "ko", "zh", "ar", "ru")) {
-                        AppPreferences.save(this, prefs.copy(audioLanguage = code))
-                    }
+            if (s.quality == "sub" || s.quality == "dub") {
+                rows += MenuRow(s.label.removePrefix("MegaPlay · "), selected = i == current) {
+                    AppPreferences.save(this, AppPreferences.load(this).copy(animeAudio = s.quality))
+                    nativeIndex = i
                     menu.hide()
-                    playNativeAt(idx, titleText)
+                    startNextNative(titleText)
                 }
             }
-        }
-
-        if (rows.isEmpty()) {
-            rows += MenuRow("No alternate audio", selected = true) {}
         }
         return rows
     }
@@ -674,8 +543,9 @@ class PlaybackActivity : Activity() {
         val current = nativeIndex - 1
         nativeStreams.forEachIndexed { i, s ->
             rows += MenuRow(s.label.ifBlank { "Source ${i + 1}" }, selected = !embedFallback && i == current) {
+                nativeIndex = i
                 menu.hide()
-                playNativeAt(i, titleText)
+                startNextNative(titleText)
             }
         }
         embedList.forEachIndexed { i, (name, _) ->
@@ -706,7 +576,7 @@ class PlaybackActivity : Activity() {
                 .distinct().forEach { q ->
                     rows += MenuRow(q) {
                         val idx = nativeStreams.indexOfFirst { it.quality == q || it.label.contains(q) }
-                        if (idx >= 0) { menu.hide(); playNativeAt(idx, titleText) }
+                        if (idx >= 0) { nativeIndex = idx; menu.hide(); startNextNative(titleText) }
                     }
                 }
         }
@@ -784,7 +654,6 @@ class PlaybackActivity : Activity() {
     }
 
     private fun showControls() {
-        if (liveId != null) return
         if (menu.isShowing) return
         controlsVisible = true
         controls.animate().cancel()
@@ -887,19 +756,9 @@ class PlaybackActivity : Activity() {
         main.post(tick)
     }
 
-    private fun tuneLive(channelId: String, title: String) {
-        liveId = channelId
-        titleText = title
-        releasePlayerOnly()
-        status.visibility = View.VISIBLE
-        status.text = "Tuning…"
-        liveOverlay?.show(channelId, title)
-        Session.worker.execute { playLive(channelId, title) }
-    }
-
     private fun playLive(channelId: String, title: String) {
         runCatching { Session.tvApi.stream(channelId) }
-            .onSuccess { stream -> runOnUiThread { if (liveId == channelId) startHls(stream.url, stream.headers, title) } }
+            .onSuccess { stream -> runOnUiThread { startHls(stream.url, stream.headers, title) } }
             .onFailure { error -> runOnUiThread { status.text = error.message ?: "Stream unavailable" } }
     }
 
@@ -925,42 +784,19 @@ class PlaybackActivity : Activity() {
             Log.e(TAG, "VodApi.resolve failed", it)
             emptyList()
         }
-        // Order sources by preferred language. Anime sub/dub is honored first.
-        // Movies/TV: prefer English (or Settings audio language) and demote Hindi-only sources.
-        val ordered = streams.sortedByDescending { s ->
-            val label = s.label
-            val lang = s.audioLang.ifBlank {
+        // Prefer dub/sub labels for anime based on Settings
+        val ordered = if (type == ContentType.ANIME && megaplay.isEmpty()) {
+            val prefer = prefs.animeAudio // "sub" or "dub"
+            streams.sortedByDescending { s ->
                 when {
-                    Regex("hindi|\\bhin\\b|hind|bollywood", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "hi"
-                    Regex("\\beng\\b|english|eng[-_ ]?audio|eng[-_ ]?dub", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "en"
-                    Regex("japanese|\\bjpn\\b|\\bjp\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "ja"
-                    Regex("tamil|\\btam\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "ta"
-                    Regex("telugu|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(label) -> "te"
-                    else -> ""
+                    Regex("hindi|tamil|telugu|\\bhin\\b|\\btam\\b|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(s.label) -> -3
+                    s.label.contains(prefer, true) -> 2
+                    prefer == "dub" && s.label.contains("eng", true) -> 1
+                    prefer == "sub" && s.label.contains("jpn", true) -> 1
+                    else -> 0
                 }
             }
-            val isIndic = lang in setOf("hi", "ta", "te") ||
-                Regex("hindi|tamil|telugu|\\bhin\\b|\\btam\\b|\\btel\\b|bollywood", RegexOption.IGNORE_CASE).containsMatchIn(label)
-            val isEng = lang == "en" ||
-                Regex("\\beng\\b|english|eng[-_ ]?dub", RegexOption.IGNORE_CASE).containsMatchIn(label)
-            when {
-                type == ContentType.ANIME -> {
-                    val prefer = prefs.animeAudio // "sub" or "dub"
-                    when {
-                        s.quality == prefer -> 5
-                        prefer == "dub" && (s.quality == "dub" || isEng) -> 4
-                        prefer == "sub" && (s.quality == "sub" || lang == "ja") -> 4
-                        isIndic -> -3
-                        else -> 0
-                    }
-                }
-                prefs.audioLanguage == "hi" -> if (isIndic) 3 else if (isEng) -1 else 0
-                isEng && (prefs.audioLanguage == "en" || prefs.audioLanguage == "original" || prefs.audioLanguage.isBlank()) -> 4
-                isIndic && (prefs.audioLanguage == "en" || prefs.audioLanguage == "original" || prefs.audioLanguage.isBlank()) -> -3
-                prefs.audioLanguage.isNotBlank() && prefs.audioLanguage != "original" && lang == prefs.audioLanguage -> 3
-                else -> 0
-            }
-        }
+        } else streams
 
         runOnUiThread {
             if (isFinishing) return@runOnUiThread
@@ -1088,12 +924,7 @@ class PlaybackActivity : Activity() {
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(12_000)
                 .setReadTimeoutMs(15_000)
-            // Start quickly, keep a large cushion, and refill more before resuming after a stall
-            val load = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                .setBufferDurationsMs(30_000, 90_000, 1_500, 4_000)
-                .build()
             val exo = ExoPlayer.Builder(this)
-                .setLoadControl(load)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(http))
                 .build()
             player = exo
@@ -1164,17 +995,7 @@ class PlaybackActivity : Activity() {
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !tp.subtitlesEnabled)
                 .setPreferredTextLanguage(tp.subtitleLanguage)
                 .apply {
-                    // Always prefer an audio language so multi-audio streams (common on
-                    // framextv providers) do not default to Hindi when English exists.
-                    when {
-                        vodType == ContentType.ANIME ->
-                            setPreferredAudioLanguage(if (tp.animeAudio == "dub") "en" else "ja")
-                        tp.audioLanguage.isNotBlank() && tp.audioLanguage != "original" ->
-                            setPreferredAudioLanguage(tp.audioLanguage)
-                        else ->
-                            // "original" / unset → prefer English for typical Western catalogue
-                            setPreferredAudioLanguage("en")
-                    }
+                    if (vodType == ContentType.ANIME) setPreferredAudioLanguage(if (tp.animeAudio == "dub") "en" else "ja")
                 }
                 .build()
             applyCaptionStyle()
@@ -1243,7 +1064,6 @@ class PlaybackActivity : Activity() {
             }
             return super.dispatchKeyEvent(event)
         }
-        liveOverlay?.let { if (it.handleKey(event)) return true else if (it.isShowing) return super.dispatchKeyEvent(event) }
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 // Seek only when chrome is HIDDEN — when chrome is up, let focus move left/right
@@ -1339,7 +1159,6 @@ class PlaybackActivity : Activity() {
         if (released) return
         released = true
         cancelHide()
-        liveOverlay?.release()
         releasePlayerOnly()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
