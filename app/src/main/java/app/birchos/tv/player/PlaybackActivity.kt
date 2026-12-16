@@ -47,6 +47,7 @@ import androidx.media3.ui.PlayerView
 import app.birchos.tv.EndpointPolicy
 import app.birchos.tv.data.AudioLanguages
 import app.birchos.tv.data.AnimeStreamApi
+import app.birchos.tv.data.AnimePlaybackPolicy
 import app.birchos.tv.data.AppPreferences
 import app.birchos.tv.data.ContentType
 import app.birchos.tv.data.NativeVodStream
@@ -805,7 +806,8 @@ class PlaybackActivity : Activity() {
                     startNextNative(title)
                 } else if (complete && !published) {
                     published = true
-                    if (embedList.isNotEmpty()) openFallback(title) else status.text = "No streams for this title yet.\nPress Back."
+                    if (!type.isAnime && embedList.isNotEmpty()) openFallback(title)
+                    else status.text = "No streams for the selected audio. Menu = sources · Back = exit"
                 }
                 if (awaitingNativeSource && (nativeIndex < nativeStreams.size || complete)) startNextNative(title)
                 if (menu.isShowing) menu.refresh()
@@ -813,51 +815,44 @@ class PlaybackActivity : Activity() {
         }
         runOnUiThread { discoveryComplete = false; status.text = "Finding sources…" }
         val prefs = AppPreferences.load(this)
-        embedList = runCatching { EndpointPolicy.embeds(id, type == ContentType.MOVIE) }.getOrDefault(emptyList())
-        // Anime: MegaPlay public endpoint first, existing resolver only if it 404s / returns nothing
-        var megaError: String? = null
-        val megaplay = if (type == ContentType.ANIME) {
+        embedList = runCatching { EndpointPolicy.embeds(id, type.isMovie) }.getOrDefault(emptyList())
+        // Anime uses direct MegaPlay HLS; missing preferred audio is never silently substituted.
+        val megaplay = if (type.isAnime) {
             runCatching { AnimeStreamApi.resolve(id, prefs.animeAudio) }.getOrElse {
-                Log.w(TAG, "AnimeStreamApi failed, falling back", it)
-                megaError = it.message
+                Log.w(TAG, "AnimeStreamApi failed", it)
                 emptyList()
             }
         } else emptyList()
-        if (type == ContentType.ANIME && megaplay.isEmpty()) {
+        if (type.isAnime && megaplay.none { it.quality == prefs.animeAudio }) {
+            publish(megaplay, true)
             runOnUiThread {
-                Toast.makeText(this, "MegaPlay unavailable (${megaError ?: "no stream"}) - using backup sources", Toast.LENGTH_LONG).show()
+                status.visibility = View.VISIBLE
+                status.text = "MegaPlay has no working ${if (prefs.animeAudio == "dub") "English Dub" else "Japanese Sub"} for this episode. Menu = choose audio/source · Back = exit"
             }
+            return
         }
-        val streams = if (megaplay.isNotEmpty()) megaplay else runCatching { VodApi.resolve(id, type == ContentType.MOVIE) { found, complete -> publish(found, complete) } }.getOrElse {
+        val streams = if (megaplay.isNotEmpty()) megaplay else runCatching { VodApi.resolve(id, type.isMovie) { found, complete -> publish(found, complete) } }.getOrElse {
             Log.e(TAG, "VodApi.resolve failed", it)
             emptyList()
         }
-        // Prefer dub/sub labels for anime based on Settings
-        val ordered = if (type == ContentType.ANIME && megaplay.isEmpty()) {
-            val prefer = prefs.animeAudio // "sub" or "dub"
-            streams.sortedByDescending { s ->
-                when {
-                    Regex("hindi|tamil|telugu|\\bhin\\b|\\btam\\b|\\btel\\b", RegexOption.IGNORE_CASE).containsMatchIn(s.label) -> -3
-                    s.label.contains(prefer, true) -> 2
-                    prefer == "dub" && s.label.contains("eng", true) -> 1
-                    prefer == "sub" && s.label.contains("jpn", true) -> 1
-                    else -> 0
-                }
-            }
-        } else streams
-
-        // Keep stable source indices after the first published batch.
-        if (megaplay.isNotEmpty()) publish(ordered, true) else publish(streams, true)
+        // Keep stable indices after the first published batch; MegaPlay already orders preferred audio first.
+        publish(streams, true)
     }
 
     private fun playNativeAt(index: Int, position: Long? = null) {
-        if (nativeStreams.getOrNull(index) == null) return
+        val selected = nativeStreams.getOrNull(index) ?: return
+        if (vodType?.isAnime == true && selected.quality in listOf("sub", "dub")) {
+            AppPreferences.save(this, AppPreferences.load(this).copy(animeAudio = selected.quality))
+            selectedAudioLanguage = selected.audioLang
+        }
         switchingResumePosition = position?.coerceAtLeast(0)
         nativeIndex = index
         startNextNative(titleText)
     }
 
     private fun startNextNative(title: String) {
+        while (nativeIndex < nativeStreams.size && !AnimePlaybackPolicy.mayAutoPlay(
+                vodType, nativeStreams[nativeIndex].quality, AppPreferences.load(this).animeAudio)) nativeIndex++
         val stream = nativeStreams.getOrNull(nativeIndex)
         if (stream == null) {
             if (!discoveryComplete) {
@@ -868,7 +863,11 @@ class PlaybackActivity : Activity() {
                 status.text = "Finding more sources…"
             } else {
                 awaitingNativeSource = false
-                openFallback(title)
+                if (vodType?.isAnime == true) {
+                    releasePlayerOnly()
+                    status.visibility = View.VISIBLE
+                    status.text = "The selected MegaPlay audio is unavailable. Menu = choose audio/source · Back = exit"
+                } else openFallback(title)
             }
         } else {
             awaitingNativeSource = false
@@ -1058,7 +1057,7 @@ class PlaybackActivity : Activity() {
                 .setPreferredTextLanguage(tp.subtitleLanguage)
                 .apply {
                     if (selectedAudioLanguage != null) setPreferredAudioLanguage(selectedAudioLanguage)
-                    else if (vodType == ContentType.ANIME) setPreferredAudioLanguage(if (tp.animeAudio == "dub") "en" else "ja")
+                    else if (vodType?.isAnime == true) setPreferredAudioLanguage(if (tp.animeAudio == "dub") "en" else "ja")
                 }
                 .build()
             applyCaptionStyle()

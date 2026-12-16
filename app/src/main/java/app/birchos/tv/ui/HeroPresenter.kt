@@ -45,7 +45,7 @@ class HeroPresenter(
         holder.badge.text = when (catalogItem.type) {
             ContentType.MOVIE -> "FEATURED FILM"
             ContentType.SERIES -> "FEATURED SERIES"
-            ContentType.ANIME -> "FEATURED ANIME"
+            ContentType.ANIME, ContentType.ANIME_MOVIE -> "FEATURED ANIME"
         }
         if (catalogItem.rating > 0) {
             holder.rating.visibility = View.VISIBLE
@@ -56,7 +56,7 @@ class HeroPresenter(
         holder.meta.text = when (catalogItem.type) {
             ContentType.MOVIE -> "Film"
             ContentType.SERIES -> "TV Series"
-            ContentType.ANIME -> "Anime"
+            ContentType.ANIME, ContentType.ANIME_MOVIE -> "Anime"
         }
         holder.overview.text = catalogItem.overview
         ImageLoader.load(holder.backdrop, catalogItem.backdrop ?: catalogItem.poster)

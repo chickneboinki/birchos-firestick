@@ -4,7 +4,9 @@ import app.birchos.tv.EndpointPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class ContentType { MOVIE, SERIES, ANIME;
+enum class ContentType { MOVIE, SERIES, ANIME, ANIME_MOVIE;
+    val isMovie: Boolean get() = this == MOVIE || this == ANIME_MOVIE
+    val isAnime: Boolean get() = this == ANIME || this == ANIME_MOVIE
     fun wire() = name.lowercase()
 }
 
@@ -44,18 +46,18 @@ data class VodStream(val url: String, val headers: Map<String, String>)
 class CatalogApi(private val origin: String) {
     fun section(section: String, query: String, offset: Int): CatalogPage {
         val json = Http.getJson(origin, "/api/public/catalog?section=${Http.encode(section)}&q=${Http.encode(query)}&offset=$offset&limit=20")
-        val hero = json.optJSONObject("hero")?.let { runCatching { parseItem(it) }.getOrNull() }
+        val hero = json.optJSONObject("hero")?.let { runCatching { parseItem(it, section) }.getOrNull() }
         val rowsArray = json.getJSONArray("rows")
         val rows = (0 until rowsArray.length()).map { index ->
             val row = rowsArray.getJSONObject(index)
             val items = row.getJSONArray("items")
-            CatalogRow(row.getString("title"), (0 until items.length()).mapNotNull { runCatching { parseItem(items.getJSONObject(it)) }.getOrNull() })
+            CatalogRow(row.getString("title"), (0 until items.length()).mapNotNull { runCatching { parseItem(items.getJSONObject(it), section) }.getOrNull() })
         }
         return CatalogPage(hero, rows)
     }
 
     fun detail(id: String, type: ContentType, season: Int? = null): DetailInfo {
-        val json = Http.getJson(origin, "/api/public/catalog?id=${Http.encode(id)}&type=${if (type == ContentType.MOVIE) "movie" else "tv"}${season?.let { "&season=$it" } ?: ""}")
+        val json = Http.getJson(origin, "/api/public/catalog?id=${Http.encode(id)}&type=${if (type.isMovie) "movie" else "tv"}${season?.let { "&season=$it" } ?: ""}")
         val seasonsArray = json.optJSONArray("seasons") ?: JSONArray()
         val seasons = (0 until seasonsArray.length()).map { index ->
             val season = seasonsArray.getJSONObject(index)
@@ -77,14 +79,10 @@ class CatalogApi(private val origin: String) {
         )
     }
 
-    private fun parseItem(item: JSONObject): CatalogItem = CatalogItem(
+    private fun parseItem(item: JSONObject, section: String): CatalogItem = CatalogItem(
         id = item.getString("id"),
         title = item.getString("title"),
-        type = when (item.optString("type", item.optString("media_type", "movie")).lowercase()) {
-            "tv", "series", "show" -> ContentType.SERIES
-            "anime" -> ContentType.ANIME
-            else -> ContentType.MOVIE
-        },
+        type = AnimePlaybackPolicy.catalogType(section, item.optString("type", item.optString("media_type", "movie"))),
         poster = item.optString("poster").ifBlank { null },
         backdrop = item.optString("backdrop").ifBlank { null },
         rating = item.optDouble("rating", 0.0),

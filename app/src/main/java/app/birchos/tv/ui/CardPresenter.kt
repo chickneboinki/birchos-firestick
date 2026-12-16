@@ -41,7 +41,7 @@ class CardPresenter : Presenter() {
         holder.meta.text = when (catalogItem.type) {
             ContentType.MOVIE -> "Film"
             ContentType.SERIES -> "Series"
-            ContentType.ANIME -> "Anime"
+            ContentType.ANIME, ContentType.ANIME_MOVIE -> "Anime"
         }
         if (catalogItem.rating > 0) {
             holder.rating.visibility = View.VISIBLE

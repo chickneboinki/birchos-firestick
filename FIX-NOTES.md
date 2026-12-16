@@ -9,3 +9,11 @@ First available source starts immediately. Initial VOD buffer threshold is 1 sec
 Merge the ZIP contents into chickneboinki/birchos-firestick, retaining that repository’s signing secrets. Its existing workflow builds/signs the APK. No push or release was performed here. This is source code, not an installable APK.
 
 Only focused Kotlin checks were used, not a full Android build or Firestick playback test. Providers that time out or omit language metadata cannot contribute verified languages. Third-party embed players do not expose their private audio tracks to the custom player.
+
+
+## 0.5.7 (build 29): Firestick MegaPlay anime correction
+Anime-tab items now retain their anime identity through details, episode queues and native playback. Anime films retain movie lookup coordinates. MegaPlay direct HLS enters the existing ExoPlayer custom player; no web player changes are included. Subtitle parsing accepts the backend's src key and legacy url key. The fallback origin is the confirmed BirchOS deployment, not birchostvv22. Automatic native retries do not silently substitute Japanese Sub when English Dub is selected; unavailable audio shows a message, and the Audio menu can explicitly select the other stream. Existing cross-source audio and buffer improvements remain.
+
+Previously saved Continue Watching entries typed SERIES/MOVIE retain their old type; reopen that title from the Anime tab to refresh its playback identity.
+
+Verification for 0.5.7: six focused JVM/Kotlin regression tests passed (anime series/film identity, ordinary media identity, Dub-first selection, subtitle src/legacy url parsing, and no automatic Sub substitution). No full Android build or Firestick device playback was run.

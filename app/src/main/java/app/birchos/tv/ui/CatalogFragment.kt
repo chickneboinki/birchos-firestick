@@ -82,7 +82,7 @@ class CatalogFragment : RowsSupportFragment() {
 
     /** Hero Watch Now — movies play immediately, series open detail for episode pick. */
     private fun playOrDetail(item: CatalogItem) {
-        if (item.type == ContentType.MOVIE) {
+        if (item.type.isMovie) {
             val context = requireContext()
             context.startActivity(Intent(context, PlaybackActivity::class.java).apply {
                 putExtra(PlaybackActivity.EXTRA_VOD_ID, item.id)
