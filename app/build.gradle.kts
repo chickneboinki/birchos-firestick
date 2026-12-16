@@ -1,5 +1,5 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
-val serviceUrl = providers.gradleProperty("SERVICE_URL").orElse("https://birchos.app").get()
+val serviceUrl = providers.environmentVariable("BIRCHOS_BASE_URL").orElse("https://birchostvv.lovable.app").get().ifBlank { "https://birchostvv.lovable.app" }
 android {
     namespace = "app.birchos.tv"
     compileSdk = 34
