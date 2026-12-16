@@ -23,7 +23,7 @@ data class CatalogItem(
 data class CatalogRow(val title: String, val items: List<CatalogItem>)
 data class CatalogPage(val hero: CatalogItem?, val rows: List<CatalogRow>)
 
-data class Episode(val id: String, val number: Int, val title: String, val overview: String)
+data class Episode(val id: String, val number: Int, val title: String, val overview: String, val still: String? = null)
 data class Season(val number: Int, val episodes: List<Episode>)
 data class DetailInfo(
     val id: String,
@@ -64,7 +64,7 @@ class CatalogApi(private val origin: String) {
             val episodesArray = season.getJSONArray("episodes")
             Season(season.getInt("number"), (0 until episodesArray.length()).map { episode ->
                 val item = episodesArray.getJSONObject(episode)
-                Episode(item.getString("id"), item.getInt("number"), item.getString("title"), item.optString("overview", ""))
+                Episode(item.getString("id"), item.getInt("number"), item.getString("title"), item.optString("overview", ""), item.optString("still").ifBlank { null })
             })
         }
         return DetailInfo(

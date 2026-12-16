@@ -17,3 +17,15 @@ Anime-tab items now retain their anime identity through details, episode queues 
 Previously saved Continue Watching entries typed SERIES/MOVIE retain their old type; reopen that title from the Anime tab to refresh its playback identity.
 
 Verification for 0.5.7: six focused JVM/Kotlin regression tests passed (anime series/film identity, ordinary media identity, Dub-first selection, subtitle src/legacy url parsing, and no automatic Sub substitution). No full Android build or Firestick device playback was run.
+
+
+## 0.5.8 (build 30): Up Next and episode controls
+The native custom player shows a next-episode card in the final 90 seconds of a known episode. The countdown follows playback position (pauses and buffering freeze it). Play Now jumps immediately; Cancel or Back dismisses the card and disables automatic advancement for that episode, including at its end. The existing Next Ep toggle still controls automatic advancement. The old early outro jump is replaced by this cancellable countdown, so post-credits are not silently cut off.
+
+The last known episode offers Back to Episodes rather than inventing a next-season episode. Select another season from the details screen. Episode stills are passed alongside the queue; the show poster is the fallback. The accompanying BirchOS catalog change exposes TMDB episode stills; publish that change for actual episode thumbnails (older catalog versions still work with poster fallback).
+
+Next-source resolution runs in the background when the card appears. Prepared sources match episode/type/selected anime audio and expire after two minutes. Missing/unfinished preparation uses normal resolution. Anime remains on selected MegaPlay Dub/Sub. Preparation does not prebuffer video or guarantee instant playback.
+
+A floating Skip Intro button is available in the opening window when the intro has not already been skipped. Press Up to focus it, then Select. Existing Skip Intro On still automatically skips using the configured duration; turn it Off for manual control. No intro timestamps are invented or detected; configured skip length is used.
+
+Verification: six focused Kotlin/JUnit countdown, cancellation, finale, audio-cache and intro-window tests passed. Archive integrity checked. No full Android build or Firestick remote/playback test performed. This is a source ZIP, not an APK; it has not been pushed to the Android repository.

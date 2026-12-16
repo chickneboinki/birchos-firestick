@@ -23,6 +23,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -45,6 +46,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import app.birchos.tv.EndpointPolicy
+import app.birchos.tv.data.ImageLoader
 import app.birchos.tv.data.AudioLanguages
 import app.birchos.tv.data.AnimeStreamApi
 import app.birchos.tv.data.AnimePlaybackPolicy
@@ -87,6 +89,21 @@ class PlaybackActivity : Activity() {
     private var nextEpisodeTitle: String? = null
     private var queueIds: List<String> = emptyList()
     private var queueTitles: List<String> = emptyList()
+    private var queuePosters: List<String> = emptyList()
+    private val upNext = UpNextPolicy()
+    private lateinit var nextCard: LinearLayout
+    private lateinit var nextImage: ImageView
+    private lateinit var nextLabel: TextView
+    private lateinit var nextCountdown: TextView
+    private lateinit var nextPlay: TextView
+    private lateinit var nextCancel: TextView
+    private lateinit var introPill: TextView
+    private var shownImageId: String? = null
+    private var prepareToken = 0
+    private var requestedKey: String? = null
+    private var readyKey: String? = null
+    private var readyAt = 0L
+    private var readyStreams: List<NativeVodStream> = emptyList()
     private var queueIndex = 0
     private var switching = false
     private var progressTicker: Runnable? = null
@@ -131,10 +148,11 @@ class PlaybackActivity : Activity() {
                 queueIds = listOf(vodId!!, nextEpisodeId!!)
                 queueTitles = listOf(titleText, nextEpisodeTitle ?: titleText)
             }
-            queueIndex = 0
+            queuePosters = intent.getStringArrayListExtra(EXTRA_QUEUE_POSTERS) ?: emptyList()
+            queueIndex = queueIds.indexOf(vodId).coerceAtLeast(0)
             if (queueIds.size > 1) {
-                nextEpisodeId = queueIds[1]
-                nextEpisodeTitle = queueTitles.getOrNull(1)
+                nextEpisodeId = queueIds.getOrNull(queueIndex + 1)
+                nextEpisodeTitle = queueTitles.getOrNull(queueIndex + 1)
             }
             titleLabel.text = titleText
             btnNextEp.visibility = if (nextEpisodeId.isNullOrBlank()) View.GONE else View.VISIBLE
@@ -363,8 +381,116 @@ class PlaybackActivity : Activity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
+        buildEpisodeCards()
         root.addView(menu)
         applyCaptionStyle()
+    }
+
+    private fun cardButton(label: String, action: () -> Unit): TextView = TextView(this).apply {
+        text = label; textSize = 15f; setTextColor(Color.WHITE)
+        isFocusable = true; isFocusableInTouchMode = true; isClickable = true
+        id = View.generateViewId(); gravity = Gravity.CENTER
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        background = focusBg(false)
+        setOnFocusChangeListener { v, focused -> v.background = focusBg(focused) }
+        setOnClickListener { action() }
+    }
+
+    private fun buildEpisodeCards() {
+        nextCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(12))
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0xED111820.toInt()) }
+            layoutParams = FrameLayout.LayoutParams(dp(350), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.BOTTOM).apply {
+                rightMargin = dp(40); bottomMargin = dp(170)
+            }
+            visibility = View.GONE
+        }
+        val preview = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        nextImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            contentDescription = "Next episode preview"
+            layoutParams = LinearLayout.LayoutParams(dp(110), dp(64)).apply { marginEnd = dp(12) }
+        }
+        preview.addView(nextImage)
+        val words = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        nextLabel = TextView(this).apply { textSize = 17f; maxLines = 2; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD }
+        nextCountdown = TextView(this).apply { textSize = 14f; setTextColor(0xFFB6C0CC.toInt()) }
+        words.addView(nextLabel); words.addView(nextCountdown); preview.addView(words); nextCard.addView(preview)
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        nextPlay = cardButton("Play Now") { if (nextEpisodeId.isNullOrBlank()) finish() else playNextEpisode() }
+        nextCancel = cardButton("Cancel") { dismissNextCard() }
+        buttons.addView(nextPlay); buttons.addView(nextCancel); nextCard.addView(buttons)
+        root.addView(nextCard)
+        introPill = cardButton("Skip Intro ›") { skipIntroNow() }.apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, dp(48), Gravity.START or Gravity.BOTTOM).apply {
+                leftMargin = dp(48); bottomMargin = dp(170)
+            }
+            visibility = View.GONE
+        }
+        root.addView(introPill)
+    }
+
+    private fun dismissNextCard() {
+        upNext.dismiss(); nextCard.visibility = View.GONE
+        if (controlsVisible) btnPlay.requestFocus() else root.requestFocus()
+    }
+
+    private fun streamKey(id: String, type: ContentType): String = "$id|${type.name}|${AppPreferences.load(this).animeAudio}"
+
+    private fun prepareNext() {
+        val id = nextEpisodeId ?: return
+        val type = vodType ?: return
+        val key = streamKey(id, type)
+        if (requestedKey == key) return
+        requestedKey = key
+        val token = ++prepareToken
+        val audio = AppPreferences.load(this).animeAudio
+        Session.worker.execute {
+            val streams = runCatching {
+                if (type.isAnime) AnimeStreamApi.resolve(id, audio).filter { it.quality == audio }
+                else VodApi.resolve(id, type.isMovie)
+            }.getOrDefault(emptyList())
+            main.post {
+                if (!isFinishing && !isDestroyed && token == prepareToken && nextEpisodeId == id && streamKey(id, type) == key) {
+                    readyStreams = streams; readyKey = key; readyAt = android.os.SystemClock.elapsedRealtime()
+                }
+            }
+        }
+    }
+
+    private fun updateEpisodeCards(pos: Long, dur: Long) {
+        val episode = vodType?.isMovie == false && vodId?.contains(":") == true
+        val prefs = AppPreferences.load(this)
+        val intro = UpNextPolicy.introVisible(episode, introSkipped, pos, dur, prefs.introSkipSeconds * 1000L)
+        btnSkipIntro.visibility = if (intro) View.VISIBLE else View.GONE
+        introPill.visibility = if (intro && !controlsVisible && !menu.isShowing) View.VISIBLE else View.GONE
+        if (!upNext.visible(episode, pos, dur)) {
+            val focused = currentFocus == nextPlay || currentFocus == nextCancel
+            nextCard.visibility = View.GONE
+            if (focused && controlsVisible) btnPlay.requestFocus()
+            return
+        }
+        prepareNext()
+        val hasNext = !nextEpisodeId.isNullOrBlank()
+        nextLabel.text = if (hasNext) "Up Next · ${nextEpisodeTitle ?: "Next episode"}" else "Season complete"
+        val seconds = upNext.seconds(pos, dur)
+        nextCountdown.text = if (!hasNext) "No more queued episodes" else if (prefs.autoNextEpisode) "Playing next in ${seconds}s" else "${seconds}s remaining · Auto-play off"
+        nextPlay.text = if (hasNext) "Play Now" else "Back to Episodes"
+        val imageId = nextEpisodeId ?: "finale"
+        if (shownImageId != imageId) {
+            shownImageId = imageId
+            ImageLoader.load(nextImage, queuePosters.getOrNull(queueIndex + 1)?.ifBlank { poster } ?: poster)
+        }
+        if (menu.isShowing) nextCard.visibility = View.GONE
+        else if (nextCard.visibility != View.VISIBLE) {
+            nextCard.visibility = View.VISIBLE
+            if (!controlsVisible) nextPlay.requestFocus()
+        }
+        if (upNext.advance(hasNext, prefs.autoNextEpisode, pos, dur)) playNextEpisode()
     }
 
     private fun seekBy(deltaMs: Long) {
@@ -382,9 +508,11 @@ class PlaybackActivity : Activity() {
         val prefs = AppPreferences.load(this)
         val exo = player ?: return
         val target = prefs.introSkipSeconds * 1000L
-        if (exo.currentPosition < target) exo.seekTo(target)
+        if (exo.duration > target * 3 && exo.currentPosition < target) exo.seekTo(target)
         introSkipped = true
         btnSkipIntro.visibility = View.GONE
+        introPill.visibility = View.GONE
+        if (controlsVisible) btnPlay.requestFocus() else root.requestFocus()
     }
 
     /** Switch to the next episode inside this player (never leaves the player / returns to the info page). */
@@ -399,6 +527,9 @@ class PlaybackActivity : Activity() {
         val type = vodType
         if (id.isNullOrBlank() || type == null || isFinishing) { switching = false; return }
         val title = nextEpisodeTitle ?: titleText
+        val prepared = if (UpNextPolicy.usable(readyKey, streamKey(id, type), android.os.SystemClock.elapsedRealtime() - readyAt)) readyStreams else emptyList()
+        prepareToken++; requestedKey = null; readyKey = null; readyStreams = emptyList()
+        upNext.reset(); nextCard.visibility = View.GONE; introPill.visibility = View.GONE; shownImageId = null
         releasePlayerOnly() // saves progress of the episode that just finished
         vodWebView?.stopLoading()
         vodWebView?.visibility = View.GONE
@@ -425,7 +556,7 @@ class PlaybackActivity : Activity() {
         status.visibility = View.VISIBLE
         status.text = "Next episode…"
         Session.worker.execute {
-            playVod(id, type, title)
+            playVod(id, type, title, prepared)
             runOnUiThread { switching = false }
         }
     }
@@ -757,26 +888,9 @@ class PlaybackActivity : Activity() {
                         updateTitleVisibility()
                     }
                     val prefs = AppPreferences.load(this@PlaybackActivity)
-                    // Show Skip Intro early
-                    if (!introSkipped && prefs.skipIntro && pos < prefs.introSkipSeconds * 1000L) {
-                        btnSkipIntro.visibility = View.VISIBLE
-                    } else if (pos >= prefs.introSkipSeconds * 1000L) {
-                        btnSkipIntro.visibility = View.GONE
-                    }
-                    // Near end → outro / auto next
-                    if (!outroHandled && prefs.skipOutro && dur > 0 &&
-                        pos >= dur - prefs.outroSkipSeconds * 1000L
-                    ) {
-                        outroHandled = true
-                        if (prefs.autoNextEpisode && !nextEpisodeId.isNullOrBlank()) {
-                            Toast.makeText(this@PlaybackActivity, "Next episode…", Toast.LENGTH_SHORT).show()
-                            playNextEpisode()
-                            return // stop this ticker; the next episode starts its own
-                        } else if (!nextEpisodeId.isNullOrBlank()) {
-                            showControls()
-                            btnNextEp.requestFocus()
-                        }
-                    }
+                    updateEpisodeCards(pos, dur)
+                    if (switching) return
+
                 }
                 main.postDelayed(this, 400)
             }
@@ -791,7 +905,7 @@ class PlaybackActivity : Activity() {
             .onFailure { error -> runOnUiThread { status.text = error.message ?: "Stream unavailable" } }
     }
 
-    private fun playVod(id: String, type: ContentType, title: String) {
+    private fun playVod(id: String, type: ContentType, title: String, prepared: List<NativeVodStream> = emptyList()) {
         val generation = ++sourceGeneration
         var published = false
         fun publish(streams: List<NativeVodStream>, complete: Boolean) {
@@ -816,6 +930,7 @@ class PlaybackActivity : Activity() {
         runOnUiThread { discoveryComplete = false; status.text = "Finding sources…" }
         val prefs = AppPreferences.load(this)
         embedList = runCatching { EndpointPolicy.embeds(id, type.isMovie) }.getOrDefault(emptyList())
+        if (prepared.isNotEmpty()) { publish(prepared, true); return }
         // Anime uses direct MegaPlay HLS; missing preferred audio is never silently substituted.
         val megaplay = if (type.isAnime) {
             runCatching { AnimeStreamApi.resolve(id, prefs.animeAudio) }.getOrElse {
@@ -1016,15 +1131,16 @@ class PlaybackActivity : Activity() {
                             btnPlay.text = "❚❚"
                             updateTitleVisibility()
                             val prefs = AppPreferences.load(this@PlaybackActivity)
-                            if (prefs.skipIntro && !introSkipped && vodId != null && exo.currentPosition < prefs.introSkipSeconds * 1000L) {
+                            if (prefs.skipIntro && !introSkipped && vodType?.isMovie == false && vodId?.contains(":") == true && exo.currentPosition < prefs.introSkipSeconds * 1000L) {
                                 // Auto-skip the intro once per episode (skip length is set in Settings)
                                 val target = prefs.introSkipSeconds * 1000L
-                                if (exo.duration == C.TIME_UNSET || exo.duration > target * 3) {
+                                if (exo.duration > target * 3) {
                                     exo.seekTo(target)
                                     Toast.makeText(this@PlaybackActivity, "Skipped intro", Toast.LENGTH_SHORT).show()
+                                    introSkipped = true
+                                    btnSkipIntro.visibility = View.GONE
+                                    introPill.visibility = View.GONE
                                 }
-                                introSkipped = true
-                                btnSkipIntro.visibility = View.GONE
                             }
                         }
                         Player.STATE_ENDED -> {
@@ -1035,7 +1151,8 @@ class PlaybackActivity : Activity() {
                             showControls()
                             persistProgress(exo.duration.coerceAtLeast(0), exo.duration.coerceAtLeast(0))
                             val prefs = AppPreferences.load(this@PlaybackActivity)
-                            if (prefs.autoNextEpisode && !nextEpisodeId.isNullOrBlank()) playNextEpisode()
+                            if (upNext.advance(!nextEpisodeId.isNullOrBlank(), prefs.autoNextEpisode, exo.duration, exo.duration)) playNextEpisode()
+                            else updateEpisodeCards(exo.duration, exo.duration)
                         }
                         else -> {
                             status.visibility = View.VISIBLE
@@ -1130,6 +1247,35 @@ class PlaybackActivity : Activity() {
                 return true
             }
             return super.dispatchKeyEvent(event)
+        }
+        if (nextCard.visibility == View.VISIBLE) {
+            val key = event.keyCode
+            if (key == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_DOWN) dismissNextCard()
+                return true
+            }
+            if (currentFocus == nextPlay || currentFocus == nextCancel) {
+                if (key in listOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        if (currentFocus == nextPlay) nextCancel.requestFocus() else nextPlay.requestFocus()
+                    }
+                    return true
+                }
+                if (key in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A)) {
+                    if (event.action == KeyEvent.ACTION_UP) currentFocus?.performClick()
+                    return true
+                }
+            }
+        }
+        if (introPill.visibility == View.VISIBLE) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && !controlsVisible) {
+                if (event.action == KeyEvent.ACTION_DOWN) introPill.requestFocus()
+                return true
+            }
+            if (currentFocus == introPill && event.keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A)) {
+                if (event.action == KeyEvent.ACTION_UP) introPill.performClick()
+                return true
+            }
         }
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
@@ -1231,6 +1377,8 @@ class PlaybackActivity : Activity() {
     }
 
     override fun onDestroy() {
+        prepareToken++
+        main.removeCallbacksAndMessages(null)
         vodWebView?.apply { stopLoading(); loadUrl("about:blank"); destroy() }
         vodWebView = null
         releaseAll()
@@ -1247,6 +1395,7 @@ class PlaybackActivity : Activity() {
         const val EXTRA_NEXT_EPISODE_ID = "next_episode_id"
         const val EXTRA_QUEUE_IDS = "queue_ids"
         const val EXTRA_QUEUE_TITLES = "queue_titles"
+        const val EXTRA_QUEUE_POSTERS = "queue_posters"
         const val EXTRA_NEXT_EPISODE_TITLE = "next_episode_title"
     }
 }

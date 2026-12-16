@@ -198,17 +198,15 @@ class DetailActivity : Activity() {
         val info = detail ?: return
         val idx = episodes.indexOfFirst { it.id == episode.id }
         val next = episodes.getOrNull(idx + 1)
-        // Queue of remaining episodes (plus first episode of the next season) so the player can chain them
+        // Queue only known episodes; final episode returns to season selection.
         val queue = episodes.drop(idx.coerceAtLeast(0))
         val ids = ArrayList(queue.map { it.id })
         val titles = ArrayList(queue.map { "${info.title} · ${it.title}" })
-        info.seasons.getOrNull(selectedSeason + 1)?.let { s ->
-            ids += "${info.id}:${s.number}:1"
-            titles += "${info.title} · Season ${s.number}"
-        }
+        val posters = ArrayList(queue.map { it.still ?: info.poster.orEmpty() })
         launchPlayback(
             queueIds = ids,
             queueTitles = titles,
+            queuePosters = posters,
             id = episode.id,
             type = info.type,
             title = "${info.title} · ${episode.title}",
@@ -226,7 +224,8 @@ class DetailActivity : Activity() {
         nextId: String?,
         nextTitle: String?,
         queueIds: ArrayList<String>? = null,
-        queueTitles: ArrayList<String>? = null
+        queueTitles: ArrayList<String>? = null,
+        queuePosters: ArrayList<String>? = null
     ) {
         if (id.isBlank()) {
             Toast.makeText(this, "No stream id for this title", Toast.LENGTH_SHORT).show()
@@ -240,6 +239,7 @@ class DetailActivity : Activity() {
             if (queueIds != null && queueTitles != null) {
                 putStringArrayListExtra(PlaybackActivity.EXTRA_QUEUE_IDS, queueIds)
                 putStringArrayListExtra(PlaybackActivity.EXTRA_QUEUE_TITLES, queueTitles)
+                putStringArrayListExtra(PlaybackActivity.EXTRA_QUEUE_POSTERS, queuePosters)
             }
             if (!nextId.isNullOrBlank()) {
                 putExtra(PlaybackActivity.EXTRA_NEXT_EPISODE_ID, nextId)
