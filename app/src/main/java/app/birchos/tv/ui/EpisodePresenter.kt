@@ -41,7 +41,8 @@ class EpisodePresenter(private val onPlay: (Episode) -> Unit) : Presenter() {
         }
         holder.root.setOnFocusChangeListener { v, focused ->
             v.animate().scaleX(if (focused) 1.06f else 1f).scaleY(if (focused) 1.06f else 1f).setDuration(100).start()
-            v.setBackgroundColor(if (focused) 0x33FFFFFF else 0x00000000)
+            v.background = if (focused) Glow.drawable(v.context, android.graphics.drawable.ColorDrawable(0x22FFFFFF), 10)
+            else android.graphics.drawable.ColorDrawable(0)
         }
     }
 

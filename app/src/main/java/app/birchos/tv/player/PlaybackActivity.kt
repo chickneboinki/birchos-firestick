@@ -82,6 +82,10 @@ class PlaybackActivity : Activity() {
     private var poster: String? = null
     private var nextEpisodeId: String? = null
     private var nextEpisodeTitle: String? = null
+    private var queueIds: List<String> = emptyList()
+    private var queueTitles: List<String> = emptyList()
+    private var queueIndex = 0
+    private var switching = false
     private var progressTicker: Runnable? = null
     private var uiTicker: Runnable? = null
     private var hideControls: Runnable? = null
@@ -113,6 +117,17 @@ class PlaybackActivity : Activity() {
             poster = intent.getStringExtra(EXTRA_POSTER)
             nextEpisodeId = intent.getStringExtra(EXTRA_NEXT_EPISODE_ID)
             nextEpisodeTitle = intent.getStringExtra(EXTRA_NEXT_EPISODE_TITLE)
+            queueIds = intent.getStringArrayListExtra(EXTRA_QUEUE_IDS) ?: emptyList()
+            queueTitles = intent.getStringArrayListExtra(EXTRA_QUEUE_TITLES) ?: emptyList()
+            if (queueIds.size < 2 && !nextEpisodeId.isNullOrBlank() && vodId != null) {
+                queueIds = listOf(vodId!!, nextEpisodeId!!)
+                queueTitles = listOf(titleText, nextEpisodeTitle ?: titleText)
+            }
+            queueIndex = 0
+            if (queueIds.size > 1) {
+                nextEpisodeId = queueIds[1]
+                nextEpisodeTitle = queueTitles.getOrNull(1)
+            }
             titleLabel.text = titleText
             btnNextEp.visibility = if (nextEpisodeId.isNullOrBlank()) View.GONE else View.VISIBLE
 
@@ -364,16 +379,43 @@ class PlaybackActivity : Activity() {
         btnSkipIntro.visibility = View.GONE
     }
 
+    /** Switch to the next episode inside this player (never leaves the player / returns to the info page). */
     private fun playNextEpisode() {
-        val id = nextEpisodeId ?: return
-        val type = vodType ?: return
-        startActivity(Intent(this, PlaybackActivity::class.java).apply {
-            putExtra(EXTRA_VOD_ID, id)
-            putExtra(EXTRA_VOD_TYPE, type.name)
-            putExtra(EXTRA_TITLE, nextEpisodeTitle ?: titleText)
-            putExtra(EXTRA_POSTER, poster)
-        })
-        finish()
+        if (nextEpisodeId.isNullOrBlank() || vodType == null || switching) return
+        switching = true
+        main.post { switchToNextEpisode() }
+    }
+
+    private fun switchToNextEpisode() {
+        val id = nextEpisodeId
+        val type = vodType
+        if (id.isNullOrBlank() || type == null || isFinishing) { switching = false; return }
+        val title = nextEpisodeTitle ?: titleText
+        releasePlayerOnly() // saves progress of the episode that just finished
+        vodWebView?.stopLoading()
+        vodWebView?.visibility = View.GONE
+        playerView.visibility = View.VISIBLE
+        queueIndex++
+        vodId = id
+        titleText = title
+        titleLabel.text = title
+        nextEpisodeId = queueIds.getOrNull(queueIndex + 1)
+        nextEpisodeTitle = queueTitles.getOrNull(queueIndex + 1)
+        btnNextEp.visibility = if (nextEpisodeId.isNullOrBlank()) View.GONE else View.VISIBLE
+        btnSkipIntro.visibility = View.GONE
+        nativeStreams = emptyList()
+        nativeIndex = 0
+        embedIndex = 0
+        embedFallback = false
+        currentSubs = emptyList()
+        introSkipped = false
+        outroHandled = false
+        status.visibility = View.VISIBLE
+        status.text = "Next episode…"
+        Session.worker.execute {
+            playVod(id, type, title)
+            runOnUiThread { switching = false }
+        }
     }
 
     private fun togglePlayPause() {
@@ -911,10 +953,15 @@ class PlaybackActivity : Activity() {
                             btnPlay.text = "❚❚"
                             updateTitleVisibility()
                             val prefs = AppPreferences.load(this@PlaybackActivity)
-                            if (prefs.skipIntro && !introSkipped && exo.currentPosition < 5_000) {
-                                // auto-skip only if user enabled and we're still near start
-                                // keep manual Skip Intro button visible instead of forced jump
-                                btnSkipIntro.visibility = View.VISIBLE
+                            if (prefs.skipIntro && !introSkipped && vodId != null && exo.currentPosition < 5_000) {
+                                // Auto-skip the intro once per episode (skip length is set in Settings)
+                                val target = prefs.introSkipSeconds * 1000L
+                                if (exo.duration == C.TIME_UNSET || exo.duration > target * 3) {
+                                    exo.seekTo(target)
+                                    Toast.makeText(this@PlaybackActivity, "Skipped intro", Toast.LENGTH_SHORT).show()
+                                }
+                                introSkipped = true
+                                btnSkipIntro.visibility = View.GONE
                             }
                         }
                         Player.STATE_ENDED -> {
@@ -1129,6 +1176,8 @@ class PlaybackActivity : Activity() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_POSTER = "poster"
         const val EXTRA_NEXT_EPISODE_ID = "next_episode_id"
+        const val EXTRA_QUEUE_IDS = "queue_ids"
+        const val EXTRA_QUEUE_TITLES = "queue_titles"
         const val EXTRA_NEXT_EPISODE_TITLE = "next_episode_title"
     }
 }
