@@ -37,7 +37,7 @@ class DetailActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_detail)
-        window.decorView.setBackgroundColor(0xFF0A0A0F.toInt())
+        window.decorView.setBackgroundColor(0xFF0F171E.toInt())
         prefs = AppPreferences.load(this)
         progressMap = WatchProgress.load(this).associateBy { it.id }
 
@@ -102,7 +102,7 @@ class DetailActivity : Activity() {
             tv.isFocusable = true
             tv.isClickable = true
             if (prefs.animeAudio == code) {
-                tv.setTextColor(0xFF0A0A0F.toInt())
+                tv.setTextColor(0xFF0F171E.toInt())
                 tv.setBackgroundResource(R.drawable.btn_primary)
             }
             tv.setOnClickListener {

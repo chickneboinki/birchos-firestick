@@ -18,6 +18,7 @@ class TabItem(val tab: Tab) {
     var selected: Boolean = false
 }
 
+/** Prime Video–style top pills: selected = white fill + dark text. */
 class TabPresenter : Presenter() {
     class TabViewHolder(view: View) : Presenter.ViewHolder(view) {
         val label: TextView = view.findViewById(R.id.tab_label)
@@ -26,9 +27,7 @@ class TabPresenter : Presenter() {
     override fun onCreateViewHolder(parent: ViewGroup): Presenter.ViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.view_tab_item, parent, false)
         val holder = TabViewHolder(view)
-        holder.label.setOnFocusChangeListener { v, focused ->
-            applyStyle(holder, focused)
-        }
+        holder.label.setOnFocusChangeListener { _, focused -> applyStyle(holder, focused) }
         return holder
     }
 
@@ -43,30 +42,18 @@ class TabPresenter : Presenter() {
     private fun applyStyle(holder: TabViewHolder, focused: Boolean) {
         val tabItem = holder.label.tag as? TabItem ?: return
         val context = holder.view.context
-        val liveGold = tabItem.tab == Tab.LIVE || tabItem.tab == Tab.SPORTS
         when {
-            focused -> {
-                holder.label.background = ContextCompat.getDrawable(context, R.drawable.tab_focus_bg)
-                holder.label.setTextColor(ContextCompat.getColor(context, R.color.accent))
-                holder.label.animate().scaleX(1.08f).scaleY(1.08f).setDuration(120).start()
-            }
-            tabItem.selected -> {
-                holder.label.background = ContextCompat.getDrawable(
-                    context,
-                    if (liveGold) R.drawable.tab_live_selected_bg else R.drawable.tab_selected_bg
-                )
-                holder.label.setTextColor(
-                    ContextCompat.getColor(
-                        context,
-                        if (liveGold) R.color.btn_primary_text else R.color.text_primary
-                    )
-                )
-                holder.label.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+            focused || tabItem.selected -> {
+                // White pill, dark label — matches Prime selected tab
+                holder.label.background = ContextCompat.getDrawable(context, R.drawable.tab_selected_bg)
+                holder.label.setTextColor(0xFF0F171E.toInt())
+                holder.label.animate().scaleX(if (focused) 1.04f else 1f).scaleY(if (focused) 1.04f else 1f)
+                    .setDuration(100).start()
             }
             else -> {
-                holder.label.background = null
+                holder.label.background = ContextCompat.getDrawable(context, R.drawable.tab_unselected_bg)
                 holder.label.setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
-                holder.label.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                holder.label.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
             }
         }
     }

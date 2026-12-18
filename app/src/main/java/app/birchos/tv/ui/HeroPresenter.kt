@@ -18,22 +18,22 @@ class HeroPresenter(
     private val onPlay: (CatalogItem) -> Unit
 ) : Presenter() {
     class HeroViewHolder(view: View) : Presenter.ViewHolder(view) {
-        val backdrop: ImageView = view.findViewById(R.id.hero_backdrop)
-        val focusBorder: View = view.findViewById(R.id.hero_focus_border)
+        val backdrop: ImageView = view.findViewById(R.id.hero_image)
         val badge: TextView = view.findViewById(R.id.hero_badge)
         val title: TextView = view.findViewById(R.id.hero_title)
         val rating: TextView = view.findViewById(R.id.hero_rating)
         val meta: TextView = view.findViewById(R.id.hero_meta)
         val overview: TextView = view.findViewById(R.id.hero_overview)
         val watchNow: TextView = view.findViewById(R.id.hero_watch_now)
+        val more: TextView = view.findViewById(R.id.hero_more)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup): Presenter.ViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.view_hero_card, parent, false)
         val holder = HeroViewHolder(view)
         view.setOnFocusChangeListener { v, focused ->
-            holder.focusBorder.visibility = if (focused) View.VISIBLE else View.INVISIBLE
-            v.animate().scaleX(if (focused) 1.02f else 1f).scaleY(if (focused) 1.02f else 1f).setDuration(140).start()
+            v.animate().scaleX(if (focused) 1.015f else 1f).scaleY(if (focused) 1.015f else 1f)
+                .setDuration(140).start()
         }
         return holder
     }
@@ -60,9 +60,8 @@ class HeroPresenter(
         }
         holder.overview.text = catalogItem.overview
         ImageLoader.load(holder.backdrop, catalogItem.backdrop ?: catalogItem.poster)
-        // Poster / card → detail page
+
         holder.view.setOnClickListener { onOpen(catalogItem) }
-        // Watch Now → play (movies) or detail (series)
         holder.watchNow.isFocusable = true
         holder.watchNow.isClickable = true
         holder.watchNow.setOnClickListener { onPlay(catalogItem) }
@@ -73,6 +72,19 @@ class HeroPresenter(
                     keyCode == KeyEvent.KEYCODE_BUTTON_A)
             ) {
                 onPlay(catalogItem)
+                true
+            } else false
+        }
+        holder.more.isFocusable = true
+        holder.more.isClickable = true
+        holder.more.setOnClickListener { onOpen(catalogItem) }
+        holder.more.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_UP &&
+                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    keyCode == KeyEvent.KEYCODE_ENTER ||
+                    keyCode == KeyEvent.KEYCODE_BUTTON_A)
+            ) {
+                onOpen(catalogItem)
                 true
             } else false
         }

@@ -22,7 +22,7 @@
 
         <View
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="56dp"
             android:layout_gravity="bottom"
             android:background="@drawable/player_bottom_scrim" />
 
@@ -41,11 +41,10 @@
             android:paddingTop="2dp"
             android:paddingBottom="2dp" />
 
-        <!-- progress bar along bottom of still -->
         <FrameLayout
             android:id="@+id/episode_progress_track"
             android:layout_width="match_parent"
-            android:layout_height="4dp"
+            android:layout_height="3dp"
             android:layout_gravity="bottom"
             android:background="@drawable/progress_track"
             android:visibility="gone">
@@ -66,9 +65,8 @@
         android:textColor="@color/text_primary"
         android:textSize="14sp"
         android:fontFamily="sans-serif-medium"
-        android:maxLines="2"
-        android:ellipsize="end"
-        android:lineSpacingMultiplier="1.1" />
+        android:maxLines="1"
+        android:ellipsize="end" />
 
     <TextView
         android:id="@+id/episode_overview"

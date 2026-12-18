@@ -20,13 +20,19 @@ class SeasonPresenter(private val onSelect: (Season) -> Unit) : Presenter() {
         val season = item as Season
         val label = viewHolder.view.findViewById<TextView>(R.id.tab_label)
         label.text = "Season ${season.number}"
-        label.background = androidx.core.content.ContextCompat.getDrawable(label.context, R.drawable.card_focus_selector)
+        label.setBackgroundResource(R.drawable.tab_unselected_bg)
+        label.setTextColor(0xFFD5D9DE.toInt())
         label.isFocusable = true
-        val normalBg = label.background
         label.setOnFocusChangeListener { v, has ->
-            v.background = if (has) Glow.drawable(v.context, normalBg, 12) else normalBg
-            val s = if (has) 1.07f else 1f
-            v.animate().scaleX(s).scaleY(s).setDuration(160).start()
+            if (has) {
+                v.setBackgroundResource(R.drawable.tab_selected_bg)
+                (v as TextView).setTextColor(0xFF0F171E.toInt())
+            } else {
+                v.setBackgroundResource(R.drawable.tab_unselected_bg)
+                (v as TextView).setTextColor(0xFFD5D9DE.toInt())
+            }
+            val s = if (has) 1.04f else 1f
+            v.animate().scaleX(s).scaleY(s).setDuration(120).start()
         }
         label.isClickable = true
         label.setOnClickListener { onSelect(season) }
