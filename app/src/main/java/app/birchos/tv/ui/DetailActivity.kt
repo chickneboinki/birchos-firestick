@@ -153,6 +153,13 @@ class DetailActivity : Activity() {
 
         val play = findViewById<TextView>(R.id.detail_play)
         val resume = findViewById<TextView>(R.id.detail_resume)
+        // Prime-style CTA label
+        if (series) {
+            val firstEp = info.seasons.getOrNull(selectedSeason)?.episodes?.firstOrNull()
+            play.text = if (firstEp != null) "Play Episode ${firstEp.number}" else getString(R.string.watch_now)
+        } else {
+            play.text = getString(R.string.watch_now)
+        }
         play.setOnClickListener { watchNow(resume = false) }
         play.setOnFocusChangeListener { v, f ->
             v.animate().scaleX(if (f) 1.05f else 1f).scaleY(if (f) 1.05f else 1f).setDuration(120).start()
@@ -188,9 +195,12 @@ class DetailActivity : Activity() {
         }
 
         seasonsLabel.visibility = View.VISIBLE
+        seasonsLabel.text = "Episodes"
         episodesLabel.visibility = View.VISIBLE
         seasonGrid.visibility = View.VISIBLE
         episodeGrid.visibility = View.VISIBLE
+        // Ensure row is tall enough for still + title + overview
+        episodeGrid.layoutParams = episodeGrid.layoutParams.apply { height = (260 * resources.displayMetrics.density).toInt() }
 
         // Prefer season that has continue-watching progress
         val progressSeason = info.seasons.indexOfFirst { season ->
@@ -250,12 +260,23 @@ class DetailActivity : Activity() {
     }
 
     private fun bindEpisodeAdapter(grid: HorizontalGridView, episodes: List<Episode>) {
-        val adapter = ArrayObjectAdapter(EpisodePresenter(progressMap) { episode ->
-            watchEpisode(episode, episodes)
-        })
+        val info = detail
+        val seasonNum = info?.seasons?.getOrNull(selectedSeason)?.number ?: (selectedSeason + 1)
+        val adapter = ArrayObjectAdapter(
+            EpisodePresenter(
+                seasonNumber = seasonNum,
+                fallbackStill = info?.backdrop ?: info?.poster,
+                progressById = progressMap
+            ) { episode ->
+                watchEpisode(episode, episodes)
+            }
+        )
         episodes.forEach { adapter.add(it) }
         grid.adapter = ItemBridgeAdapter(adapter)
-        if (episodes.isNotEmpty()) grid.post { grid.requestFocus() }
+        grid.visibility = View.VISIBLE
+        if (episodes.isNotEmpty()) {
+            grid.post { grid.requestFocus() }
+        }
     }
 
     private fun watchNow(resume: Boolean) {

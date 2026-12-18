@@ -228,7 +228,7 @@ class BirchActivity : FragmentActivity() {
     private fun updateLayoutBtn() {
         if (!::layoutBtn.isInitialized) return
         val mode = app.birchos.tv.data.AppPreferences.load(this).layoutMode
-        layoutBtn.text = "Layout: " + if (mode == "grid") "Grid" else "Rows"
+        layoutBtn.text = if (mode == "grid") "Grid" else "Rows"
         layoutBtn.visibility = if (isCatalogTab(currentTab)) View.VISIBLE else View.GONE
     }
 

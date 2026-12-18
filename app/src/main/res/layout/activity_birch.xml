@@ -4,131 +4,105 @@
     android:layout_height="match_parent"
     android:background="@color/bg_base">
 
+    <!-- Content fills the screen; top bar overlays like Prime -->
     <FrameLayout
         android:id="@+id/content_container"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:paddingTop="56dp" />
 
+    <!-- Top bar: centered tabs (Prime), search on the right -->
     <LinearLayout
         android:id="@+id/tab_bar_wrap"
         android:layout_width="match_parent"
-        android:layout_height="@dimen/tab_bar_height"
+        android:layout_height="56dp"
         android:orientation="horizontal"
         android:background="@drawable/tab_bar_scrim"
-        android:gravity="center_vertical">
+        android:gravity="center_vertical"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp">
+
+        <!-- Left spacer balances the right controls so tabs sit in the center -->
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1" />
 
         <androidx.leanback.widget.HorizontalGridView
             android:id="@+id/tab_bar"
+            android:layout_width="720dp"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:clipToPadding="false"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp" />
+
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:gravity="center_vertical"
-            android:paddingStart="28dp"
-            android:paddingEnd="8dp"
-            android:clipToPadding="false" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical|end">
 
-        <TextView
-            android:id="@+id/layout_btn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="12dp"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:paddingTop="10dp"
-            android:paddingBottom="10dp"
-            android:text="Layout: Rows"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            android:background="@drawable/tab_selected_bg"
-            android:focusable="true"
-            android:clickable="true"
-            android:fontFamily="sans-serif-medium" />
+            <TextView
+                android:id="@+id/layout_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:gravity="center"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:layout_marginEnd="8dp"
+                android:text="Rows"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp"
+                android:background="@drawable/tab_unselected_bg"
+                android:focusable="true"
+                android:clickable="true"
+                android:fontFamily="sans-serif-medium" />
 
-        <TextView
-            android:id="@+id/search_btn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="28dp"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:paddingTop="10dp"
-            android:paddingBottom="10dp"
-            android:text="Search"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            android:background="@drawable/tab_selected_bg"
-            android:focusable="true"
-            android:clickable="true"
-            android:fontFamily="sans-serif-medium" />
+            <TextView
+                android:id="@+id/search_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:gravity="center"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="Search"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp"
+                android:background="@drawable/tab_unselected_bg"
+                android:focusable="true"
+                android:clickable="true"
+                android:fontFamily="sans-serif-medium" />
+        </LinearLayout>
     </LinearLayout>
 
-    <!-- In-app search overlay (never leaves BirchOS / never opens Downloader) -->
+    <!-- Search overlay -->
     <LinearLayout
         android:id="@+id/search_panel"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical"
-        android:background="#EE121218"
-        android:gravity="center_horizontal"
-        android:paddingTop="100dp"
-        android:visibility="gone"
-        android:clickable="true"
-        android:focusable="true">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Search BirchOS"
-            android:textColor="@color/text_primary"
-            android:textSize="22sp"
-            android:fontFamily="sans-serif-medium"
-            android:layout_marginBottom="20dp" />
+        android:layout_height="wrap_content"
+        android:layout_marginTop="56dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:padding="16dp"
+        android:background="@color/bg_elevated"
+        android:visibility="gone">
 
         <EditText
             android:id="@+id/search_input"
-            android:layout_width="520dp"
-            android:layout_height="wrap_content"
-            android:hint="Movies, shows, anime…"
-            android:singleLine="true"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:hint="Search movies, TV shows, anime"
+            android:textColorHint="@color/text_muted"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp"
+            android:background="@drawable/btn_secondary"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
             android:imeOptions="actionSearch"
             android:inputType="text"
-            android:textColor="@color/text_primary"
-            android:textColorHint="@color/text_muted"
-            android:background="@drawable/tab_focus_bg"
-            android:padding="18dp"
-            android:textSize="16sp" />
-
-        <LinearLayout
-            android:layout_width="520dp"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:layout_marginTop="16dp"
-            android:gravity="end">
-
-            <TextView
-                android:id="@+id/search_cancel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Cancel"
-                android:textColor="@color/text_secondary"
-                android:padding="14dp"
-                android:focusable="true"
-                android:clickable="true" />
-
-            <TextView
-                android:id="@+id/search_go"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:text="Search"
-                android:textColor="@color/btn_primary_text"
-                android:background="@drawable/btn_primary"
-                android:paddingStart="22dp"
-                android:paddingEnd="22dp"
-                android:paddingTop="12dp"
-                android:paddingBottom="12dp"
-                android:focusable="true"
-                android:clickable="true" />
-        </LinearLayout>
+            android:singleLine="true" />
     </LinearLayout>
 </FrameLayout>

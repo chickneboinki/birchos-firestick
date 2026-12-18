@@ -13,6 +13,8 @@ import app.birchos.tv.data.ImageLoader
 import app.birchos.tv.data.ProgressEntry
 
 class EpisodePresenter(
+    private val seasonNumber: Int = 1,
+    private val fallbackStill: String? = null,
     private val progressById: Map<String, ProgressEntry> = emptyMap(),
     private val onClick: (Episode) -> Unit
 ) : Presenter() {
@@ -25,16 +27,25 @@ class EpisodePresenter(
     override fun onBindViewHolder(viewHolder: ViewHolder, item: Any?) {
         val ep = item as? Episode ?: return
         val h = viewHolder as VH
-        h.number.text = "E${ep.number}"
-        h.title.text = ep.title.ifBlank { "Episode ${ep.number}" }
-        h.overview.text = ep.overview.ifBlank { "" }
-        h.overview.visibility = if (ep.overview.isBlank()) View.GONE else View.VISIBLE
-        ImageLoader.load(h.still, ep.still)
+        // Always show Sx Ey style label like Prime
+        h.number.text = "S${seasonNumber} E${ep.number}"
+        val title = ep.title.trim().ifBlank { "Episode ${ep.number}" }
+        h.title.text = title
+        h.title.visibility = View.VISIBLE
+        val overview = ep.overview.trim()
+        if (overview.isNotEmpty()) {
+            h.overview.text = overview
+            h.overview.visibility = View.VISIBLE
+        } else {
+            h.overview.text = "Season $seasonNumber · Episode ${ep.number}"
+            h.overview.visibility = View.VISIBLE
+        }
+        ImageLoader.load(h.still, ep.still ?: fallbackStill)
         val prog = progressById[ep.id]
         if (prog != null && prog.progress in 0.03f..0.95f) {
             h.track.visibility = View.VISIBLE
             h.fill.post {
-                val w = (h.track.width * prog.progress).toInt().coerceAtLeast(4)
+                val w = (h.track.width * prog.progress).toInt().coerceAtLeast(6)
                 val lp = h.fill.layoutParams
                 lp.width = w
                 h.fill.layoutParams = lp
@@ -44,8 +55,8 @@ class EpisodePresenter(
         }
         h.root.setOnClickListener { onClick(ep) }
         h.root.setOnFocusChangeListener { v, focused ->
-            v.animate().scaleX(if (focused) 1.04f else 1f).scaleY(if (focused) 1.04f else 1f)
-                .setDuration(140).start()
+            v.animate().scaleX(if (focused) 1.05f else 1f).scaleY(if (focused) 1.05f else 1f)
+                .setDuration(130).start()
         }
     }
 

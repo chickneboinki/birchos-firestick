@@ -1,15 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="@dimen/episode_card_width"
+    android:layout_width="300dp"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingEnd="12dp">
+    android:paddingEnd="14dp">
 
     <FrameLayout
         android:id="@+id/episode_root"
         android:layout_width="match_parent"
-        android:layout_height="@dimen/episode_still_height"
+        android:layout_height="168dp"
         android:focusable="true"
+        android:clickable="true"
         android:background="@drawable/card_focus_selector"
         android:clipToOutline="true">
 
@@ -18,11 +19,11 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:scaleType="centerCrop"
-            android:background="@color/card_bg" />
+            android:background="#1A242F" />
 
         <View
             android:layout_width="match_parent"
-            android:layout_height="56dp"
+            android:layout_height="64dp"
             android:layout_gravity="bottom"
             android:background="@drawable/player_bottom_scrim" />
 
@@ -32,19 +33,19 @@
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|start"
             android:layout_margin="10dp"
-            android:textColor="@color/text_primary"
+            android:textColor="#FFFFFF"
             android:textSize="13sp"
             android:fontFamily="sans-serif-medium"
             android:background="@drawable/chip_bg"
             android:paddingStart="8dp"
             android:paddingEnd="8dp"
-            android:paddingTop="2dp"
-            android:paddingBottom="2dp" />
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp" />
 
         <FrameLayout
             android:id="@+id/episode_progress_track"
             android:layout_width="match_parent"
-            android:layout_height="3dp"
+            android:layout_height="4dp"
             android:layout_gravity="bottom"
             android:background="@drawable/progress_track"
             android:visibility="gone">
@@ -62,19 +63,21 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:textColor="@color/text_primary"
-        android:textSize="14sp"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
         android:fontFamily="sans-serif-medium"
-        android:maxLines="1"
-        android:ellipsize="end" />
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:minHeight="20dp" />
 
     <TextView
         android:id="@+id/episode_overview"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="3dp"
-        android:textColor="@color/text_muted"
+        android:textColor="#A8B0B9"
         android:textSize="12sp"
         android:maxLines="2"
-        android:ellipsize="end" />
+        android:ellipsize="end"
+        android:minHeight="16dp" />
 </LinearLayout>
