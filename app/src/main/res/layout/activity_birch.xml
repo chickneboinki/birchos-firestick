@@ -104,5 +104,36 @@
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:singleLine="true" />
+
+        <TextView
+            android:id="@+id/search_go"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:gravity="center"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:layout_marginStart="10dp"
+            android:text="Search"
+            android:textColor="@color/btn_primary_text"
+            android:textSize="15sp"
+            android:fontFamily="sans-serif-medium"
+            android:background="@drawable/btn_primary"
+            android:focusable="true"
+            android:clickable="true" />
+
+        <TextView
+            android:id="@+id/search_cancel"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:gravity="center"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:layout_marginStart="8dp"
+            android:text="Cancel"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp"
+            android:background="@drawable/btn_secondary"
+            android:focusable="true"
+            android:clickable="true" />
     </LinearLayout>
 </FrameLayout>
