@@ -33,6 +33,10 @@ data class DetailInfo(
     val backdrop: String?,
     val poster: String?,
     val rating: Double,
+    val year: String = "",
+    val runtime: String = "",
+    val genres: List<String> = emptyList(),
+    val status: String = "",
     val seasons: List<Season>
 )
 
@@ -67,6 +71,23 @@ class CatalogApi(private val origin: String) {
                 Episode(item.getString("id"), item.getInt("number"), item.getString("title"), item.optString("overview", ""), item.optString("still").ifBlank { null })
             })
         }
+        val genresArr = json.optJSONArray("genres")
+        val genres = if (genresArr != null) {
+            (0 until genresArr.length()).mapNotNull { i ->
+                when (val g = genresArr.opt(i)) {
+                    is String -> g.takeIf { it.isNotBlank() }
+                    is JSONObject -> g.optString("name").ifBlank { null }
+                    else -> null
+                }
+            }
+        } else emptyList()
+        val year = json.optString("year").ifBlank {
+            json.optString("release_date").take(4)
+        }.ifBlank { json.optString("first_air_date").take(4) }
+        val runtime = json.optString("runtime").ifBlank {
+            val mins = json.optInt("runtime_minutes", 0)
+            if (mins > 0) "${mins}m" else ""
+        }
         return DetailInfo(
             id = json.getString("id"),
             title = json.getString("title"),
@@ -75,6 +96,10 @@ class CatalogApi(private val origin: String) {
             backdrop = json.optString("backdrop").ifBlank { null },
             poster = json.optString("poster").ifBlank { null },
             rating = json.optDouble("rating", 0.0),
+            year = year,
+            runtime = runtime,
+            genres = genres,
+            status = json.optString("status", ""),
             seasons = seasons
         )
     }

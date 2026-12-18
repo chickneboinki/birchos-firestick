@@ -8,11 +8,21 @@
     <string name="tab_live">Live</string>
     <string name="tab_sports">Sports</string>
     <string name="tab_settings">Settings</string>
-    <string name="watch_now">Watch Now</string>
+    <string name="watch_now">Play</string>
+    <string name="resume">Resume</string>
     <string name="loading">Loading…</string>
     <string name="channels_header">CHANNELS</string>
     <string name="coming_up">COMING UP</string>
     <string name="on_air">ON AIR</string>
-    <string name="view_details">View Details</string>
+    <string name="view_details">Details</string>
     <string name="live_label">Live</string>
+    <string name="seasons">Seasons</string>
+    <string name="episodes">Episodes</string>
+    <string name="continue_watching">Continue Watching</string>
+    <string name="similar">More Like This</string>
+    <string name="cast_crew">Cast &amp; Crew</string>
+    <string name="season_fmt">Season %1$d</string>
+    <string name="episode_fmt">E%1$d · %2$s</string>
+    <string name="episodes_count">%1$d episodes</string>
+    <string name="rating_fmt">★ %1$.1f</string>
 </resources>

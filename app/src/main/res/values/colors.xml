@@ -1,30 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Matched to birchostvv.lovable.app site-import tokens -->
-    <color name="bg_base">#121218</color>
-    <color name="bg_elevated">#1A1A22</color>
-    <color name="bg_scrim_top">#CC121218</color>
-    <color name="bg_scrim_bottom">#F2121218</color>
-    <color name="text_primary">#F6F5F3</color>
-    <color name="text_secondary">#C4C2CC</color>
-    <color name="text_muted">#AAA8B2</color>
+    <!-- Premium cinematic palette -->
+    <color name="bg_base">#0A0A0F</color>
+    <color name="bg_elevated">#14141C</color>
+    <color name="bg_panel">#1A1A24</color>
+    <color name="bg_scrim_top">#E00A0A0F</color>
+    <color name="bg_scrim_bottom">#F80A0A0F</color>
+    <color name="text_primary">#FAFAFC</color>
+    <color name="text_secondary">#C8C6D0</color>
+    <color name="text_muted">#8E8C98</color>
     <color name="accent">#E8C15A</color>
-    <color name="accent_dim">#6B5520</color>
-    <color name="focus_border">#F6F5F3</color>
+    <color name="accent_bright">#F0D078</color>
+    <color name="accent_dim">#5C4A1C</color>
+    <color name="focus_border">#FFFFFF</color>
     <color name="rating_gold">#E8C15A</color>
-    <color name="tab_selected_bg">#2A2A32</color>
+    <color name="tab_selected_bg">#252530</color>
     <color name="tab_live_selected">#E8C15A</color>
-    <color name="card_bg">#1A1A22</color>
+    <color name="card_bg">#16161E</color>
     <color name="live_badge">#E03A3A</color>
-    <color name="btn_primary_bg">#F6F5F3</color>
-    <color name="btn_primary_text">#121218</color>
-    <color name="btn_secondary_bg">#2A2A32</color>
-    <color name="rating_badge_bg">#BF121218</color>
-    <color name="channel_card_bg">#16161E</color>
+    <color name="btn_primary_bg">#FAFAFC</color>
+    <color name="btn_primary_text">#0A0A0F</color>
+    <color name="btn_secondary_bg">#2A2A36</color>
+    <color name="rating_badge_bg">#CC0A0A0F</color>
+    <color name="channel_card_bg">#12121A</color>
     <color name="channel_selected_border">#E8C15A</color>
-    <color name="preview_panel_bg">#14141C</color>
+    <color name="preview_panel_bg">#101018</color>
     <color name="on_air_red">#E03A3A</color>
     <color name="on_air_gold">#E8C15A</color>
+    <color name="progress_fill">#E8C15A</color>
+    <color name="progress_track">#33FFFFFF</color>
+    <color name="chip_bg">#33FFFFFF</color>
     <color name="badge_gold">#C9A227</color>
     <color name="badge_red">#C62828</color>
     <color name="badge_blue">#1E88E5</color>

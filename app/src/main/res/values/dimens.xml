@@ -1,13 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <dimen name="tab_bar_height">64dp</dimen>
-    <dimen name="poster_card_width">148dp</dimen>
-    <dimen name="poster_card_height">222dp</dimen>
-    <dimen name="hero_card_width">980dp</dimen>
-    <dimen name="hero_card_height">420dp</dimen>
+    <dimen name="tab_bar_height">68dp</dimen>
+    <dimen name="poster_card_width">156dp</dimen>
+    <dimen name="poster_card_height">234dp</dimen>
+    <dimen name="hero_card_width">1020dp</dimen>
+    <dimen name="hero_card_height">440dp</dimen>
     <dimen name="channel_card_width">320dp</dimen>
     <dimen name="channel_card_height">96dp</dimen>
+    <dimen name="episode_card_width">280dp</dimen>
+    <dimen name="episode_still_height">158dp</dimen>
+    <dimen name="detail_poster_width">200dp</dimen>
+    <dimen name="detail_poster_height">300dp</dimen>
     <dimen name="focus_border_width">3dp</dimen>
-    <dimen name="card_corner_radius">12dp</dimen>
+    <dimen name="card_corner_radius">14dp</dimen>
     <dimen name="pill_corner_radius">999dp</dimen>
+    <dimen name="page_padding_h">48dp</dimen>
+    <dimen name="row_spacing">20dp</dimen>
 </resources>

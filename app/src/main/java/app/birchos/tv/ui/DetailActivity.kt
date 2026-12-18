@@ -2,11 +2,13 @@ package app.birchos.tv.ui
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.KeyEvent
+import android.view.Gravity
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -21,20 +23,23 @@ import app.birchos.tv.data.DetailInfo
 import app.birchos.tv.data.Episode
 import app.birchos.tv.data.ImageLoader
 import app.birchos.tv.data.Session
+import app.birchos.tv.data.WatchProgress
 import app.birchos.tv.player.PlaybackActivity
-import kotlin.math.round
+import kotlin.math.roundToInt
 
 class DetailActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var detail: DetailInfo? = null
     private var selectedSeason = 0
     private var prefs: AppPrefs = AppPrefs()
+    private var progressMap: Map<String, app.birchos.tv.data.ProgressEntry> = emptyMap()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_detail)
-        window.decorView.setBackgroundColor(0xFF0B0F14.toInt())
+        window.decorView.setBackgroundColor(0xFF0A0A0F.toInt())
         prefs = AppPreferences.load(this)
+        progressMap = WatchProgress.load(this).associateBy { it.id }
 
         val id = intent.getStringExtra(EXTRA_ID)
         if (id.isNullOrBlank()) {
@@ -48,7 +53,7 @@ class DetailActivity : Activity() {
             finish()
             return
         }
-        findViewById<TextView>(R.id.detail_title).text = resources.getString(R.string.loading)
+        findViewById<TextView>(R.id.detail_title).text = getString(R.string.loading)
         Session.worker.execute {
             runCatching { Session.catalogApi.detail(id, type) }
                 .onSuccess { info -> main.post { if (!isFinishing) bind(info) } }
@@ -59,99 +64,172 @@ class DetailActivity : Activity() {
         }
     }
 
+    private fun chip(text: String): TextView {
+        val tv = TextView(this)
+        val padH = (10 * resources.displayMetrics.density).toInt()
+        val padV = (4 * resources.displayMetrics.density).toInt()
+        tv.text = text
+        tv.setTextColor(0xFFC8C6D0.toInt())
+        tv.textSize = 12f
+        tv.setTypeface(null, Typeface.NORMAL)
+        tv.setBackgroundResource(R.drawable.chip_bg)
+        tv.setPadding(padH, padV, padH, padV)
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        lp.marginEnd = (8 * resources.displayMetrics.density).toInt()
+        tv.layoutParams = lp
+        return tv
+    }
+
     private fun bindToggles(series: Boolean) {
         val row = findViewById<LinearLayout>(R.id.detail_toggle_row)
         if (!series) {
             row.visibility = View.GONE
             return
         }
+        // Anime sub/dub preference chips
+        val isAnime = detail?.type?.isAnime == true
+        if (!isAnime) {
+            row.visibility = View.GONE
+            return
+        }
         row.visibility = View.VISIBLE
-        val intro = findViewById<TextView>(R.id.detail_skip_intro)
-        val outro = findViewById<TextView>(R.id.detail_skip_outro)
-        val next = findViewById<TextView>(R.id.detail_auto_next)
-
-        fun paint() {
-            intro.text = "Skip Intro: ${if (prefs.skipIntro) "On" else "Off"}"
-            outro.text = "Skip Outro: ${if (prefs.skipOutro) "On" else "Off"}"
-            next.text = "Next Ep: ${if (prefs.autoNextEpisode) "On" else "Off"}"
-        }
-        paint()
-        listOf(intro, outro, next).forEach { Glow.attach(it, 10) }
-
-        intro.setOnClickListener {
-            prefs = prefs.copy(skipIntro = !prefs.skipIntro)
-            AppPreferences.save(this, prefs)
-            paint()
-        }
-        outro.setOnClickListener {
-            prefs = prefs.copy(skipOutro = !prefs.skipOutro)
-            AppPreferences.save(this, prefs)
-            paint()
-        }
-        next.setOnClickListener {
-            prefs = prefs.copy(autoNextEpisode = !prefs.autoNextEpisode)
-            AppPreferences.save(this, prefs)
-            paint()
+        row.removeAllViews()
+        listOf("sub" to "Sub", "dub" to "Dub").forEach { (code, label) ->
+            val tv = chip(label)
+            tv.isFocusable = true
+            tv.isClickable = true
+            if (prefs.animeAudio == code) {
+                tv.setTextColor(0xFF0A0A0F.toInt())
+                tv.setBackgroundResource(R.drawable.btn_primary)
+            }
+            tv.setOnClickListener {
+                prefs = prefs.copy(animeAudio = code)
+                AppPreferences.save(this, prefs)
+                bindToggles(true)
+            }
+            row.addView(tv)
         }
     }
 
     private fun bind(info: DetailInfo) {
         detail = info
-        ImageLoader.load(findViewById(R.id.detail_backdrop), info.backdrop ?: info.poster)
+        val series = info.seasons.isNotEmpty()
         findViewById<TextView>(R.id.detail_title).text = info.title
-        findViewById<TextView>(R.id.detail_rating).apply {
-            text = "★ ${round(info.rating * 10) / 10}"
-            visibility = if (info.rating > 0) View.VISIBLE else View.GONE
-        }
-        findViewById<TextView>(R.id.detail_meta).text = info.type.wire().replaceFirstChar { it.uppercase() }
-        findViewById<TextView>(R.id.detail_overview).text = info.overview.ifBlank { "No overview" }
+        findViewById<TextView>(R.id.detail_overview).text =
+            info.overview.ifBlank { "No description available." }
 
-        val watch = findViewById<TextView>(R.id.detail_watch_now)
-        watch.isFocusable = true
-        watch.isFocusableInTouchMode = true
-        watch.isClickable = true
-        watch.setOnClickListener { watchNow() }
-        watch.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_UP &&
-                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-                    keyCode == KeyEvent.KEYCODE_ENTER ||
-                    keyCode == KeyEvent.KEYCODE_BUTTON_A)
-            ) {
-                watchNow()
-                true
-            } else false
-        }
-        Glow.attach(watch, 14)
-        watch.requestFocus()
+        val rating = findViewById<TextView>(R.id.detail_rating)
+        if (info.rating > 0) {
+            rating.text = getString(R.string.rating_fmt, info.rating)
+            rating.visibility = View.VISIBLE
+        } else rating.visibility = View.GONE
 
-        bindToggles(info.seasons.isNotEmpty())
+        val metaParts = mutableListOf<String>()
+        if (info.year.isNotBlank()) metaParts += info.year
+        when (info.type) {
+            ContentType.MOVIE, ContentType.ANIME_MOVIE -> metaParts += "Movie"
+            ContentType.SERIES -> metaParts += "TV Series"
+            ContentType.ANIME -> metaParts += "Anime"
+        }
+        if (info.runtime.isNotBlank()) metaParts += info.runtime
+        if (info.status.isNotBlank()) metaParts += info.status
+        if (series) {
+            val epCount = info.seasons.sumOf { it.episodes.size }
+            metaParts += "${info.seasons.size} seasons"
+            if (epCount > 0) metaParts += getString(R.string.episodes_count, epCount)
+        }
+        findViewById<TextView>(R.id.detail_meta).text = metaParts.joinToString("  ·  ")
 
-        if (info.seasons.isEmpty()) return
+        val chips = findViewById<LinearLayout>(R.id.detail_chips)
+        chips.removeAllViews()
+        info.genres.take(5).forEach { chips.addView(chip(it)) }
+        if (info.type.isAnime) chips.addView(chip("Anime"))
 
-        findViewById<TextView>(R.id.detail_season_label).apply {
-            visibility = View.VISIBLE
-            text = "Seasons"
+        ImageLoader.load(findViewById(R.id.detail_backdrop), info.backdrop ?: info.poster)
+        ImageLoader.load(findViewById(R.id.detail_poster), info.poster ?: info.backdrop)
+
+        val play = findViewById<TextView>(R.id.detail_play)
+        val resume = findViewById<TextView>(R.id.detail_resume)
+        play.setOnClickListener { watchNow(resume = false) }
+        play.setOnFocusChangeListener { v, f ->
+            v.animate().scaleX(if (f) 1.05f else 1f).scaleY(if (f) 1.05f else 1f).setDuration(120).start()
         }
-        val seasonGrid = findViewById<HorizontalGridView>(R.id.detail_seasons).apply {
-            visibility = View.VISIBLE
-            setHasFixedSize(true)
+
+        // Resume: prefer in-progress episode or title progress
+        val resumeTarget = findResumeTarget(info)
+        if (resumeTarget != null) {
+            resume.visibility = View.VISIBLE
+            resume.text = getString(R.string.resume)
+            resume.setOnClickListener { watchNow(resume = true) }
+            resume.setOnFocusChangeListener { v, f ->
+                v.animate().scaleX(if (f) 1.05f else 1f).scaleY(if (f) 1.05f else 1f).setDuration(120).start()
+            }
+        } else {
+            resume.visibility = View.GONE
         }
-        val episodeGrid = findViewById<HorizontalGridView>(R.id.detail_episodes).apply {
-            visibility = View.VISIBLE
-            setHasFixedSize(true)
+
+        bindToggles(series)
+
+        val seasonsLabel = findViewById<TextView>(R.id.detail_seasons_label)
+        val episodesLabel = findViewById<TextView>(R.id.detail_episodes_label)
+        val seasonGrid = findViewById<HorizontalGridView>(R.id.detail_seasons)
+        val episodeGrid = findViewById<HorizontalGridView>(R.id.detail_episodes)
+
+        if (!series) {
+            seasonsLabel.visibility = View.GONE
+            episodesLabel.visibility = View.GONE
+            seasonGrid.visibility = View.GONE
+            episodeGrid.visibility = View.GONE
+            play.post { play.requestFocus() }
+            return
         }
+
+        seasonsLabel.visibility = View.VISIBLE
+        episodesLabel.visibility = View.VISIBLE
+        seasonGrid.visibility = View.VISIBLE
+        episodeGrid.visibility = View.VISIBLE
+
+        // Prefer season that has continue-watching progress
+        val progressSeason = info.seasons.indexOfFirst { season ->
+            season.episodes.any { progressMap[it.id]?.let { p -> p.progress in 0.03f..0.95f } == true }
+        }
+        if (progressSeason >= 0) selectedSeason = progressSeason
 
         val seasonAdapter = ArrayObjectAdapter(SeasonPresenter { season ->
-            selectedSeason = info.seasons.indexOf(season).coerceAtLeast(0)
+            selectedSeason = info.seasons.indexOfFirst { it.number == season.number }.coerceAtLeast(0)
             renderEpisodes(info, episodeGrid)
         })
         info.seasons.forEach { seasonAdapter.add(it) }
         seasonGrid.adapter = ItemBridgeAdapter(seasonAdapter)
         renderEpisodes(info, episodeGrid)
+        play.post { play.requestFocus() }
+    }
+
+    private fun findResumeTarget(info: DetailInfo): Episode? {
+        // Episode-level progress first
+        info.seasons.forEach { season ->
+            season.episodes.forEach { ep ->
+                val p = progressMap[ep.id]
+                if (p != null && p.progress in 0.03f..0.95f) return ep
+            }
+        }
+        // Title-level progress for movies
+        if (info.seasons.isEmpty()) {
+            val p = progressMap[info.id]
+            if (p != null && p.progress in 0.03f..0.95f) return Episode(info.id, 0, info.title, info.overview, info.poster)
+        }
+        return null
     }
 
     private fun renderEpisodes(info: DetailInfo, grid: HorizontalGridView) {
         val selected = info.seasons.getOrNull(selectedSeason) ?: return
+        val label = findViewById<TextView>(R.id.detail_episodes_label)
+        label.text = getString(R.string.season_fmt, selected.number) +
+            if (selected.episodes.isNotEmpty()) "  ·  ${selected.episodes.size} episodes" else ""
+
         if (selected.episodes.isEmpty()) {
             val requestedSeason = selected.number
             Session.worker.execute {
@@ -172,13 +250,15 @@ class DetailActivity : Activity() {
     }
 
     private fun bindEpisodeAdapter(grid: HorizontalGridView, episodes: List<Episode>) {
-        val adapter = ArrayObjectAdapter(EpisodePresenter { episode -> watchEpisode(episode, episodes) })
+        val adapter = ArrayObjectAdapter(EpisodePresenter(progressMap) { episode ->
+            watchEpisode(episode, episodes)
+        })
         episodes.forEach { adapter.add(it) }
         grid.adapter = ItemBridgeAdapter(adapter)
         if (episodes.isNotEmpty()) grid.post { grid.requestFocus() }
     }
 
-    private fun watchNow() {
+    private fun watchNow(resume: Boolean) {
         val info = detail
         if (info == null) {
             Toast.makeText(this, "Still loading…", Toast.LENGTH_SHORT).show()
@@ -187,6 +267,17 @@ class DetailActivity : Activity() {
         if (info.seasons.isEmpty()) {
             launchPlayback(info.id, info.type, info.title, info.poster, null, null)
             return
+        }
+        if (resume) {
+            val target = findResumeTarget(info)
+            if (target != null) {
+                val season = info.seasons.firstOrNull { s -> s.episodes.any { it.id == target.id } }
+                val episodes = season?.episodes.orEmpty()
+                if (episodes.isNotEmpty()) {
+                    watchEpisode(target, episodes)
+                    return
+                }
+            }
         }
         val episodes = info.seasons.getOrNull(selectedSeason)?.episodes.orEmpty()
         val episode = episodes.firstOrNull()
@@ -198,7 +289,6 @@ class DetailActivity : Activity() {
         val info = detail ?: return
         val idx = episodes.indexOfFirst { it.id == episode.id }
         val next = episodes.getOrNull(idx + 1)
-        // Queue only known episodes; final episode returns to season selection.
         val queue = episodes.drop(idx.coerceAtLeast(0))
         val ids = ArrayList(queue.map { it.id })
         val titles = ArrayList(queue.map { "${info.title} · ${it.title}" })
